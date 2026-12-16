@@ -27,6 +27,17 @@ jobs:
         run: npm run build
 
       - name: Deploy to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_KEY }}
+          port: 22
+          source: "dist/*"
+          target: "/root/calcescala/"
+          strip_components: 0
+          
+      - name: Run post-deploy commands
         uses: appleboy/ssh-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -34,9 +45,6 @@ jobs:
           key: ${{ secrets.VPS_KEY }}
           port: 22
           script: |
-            mkdir -p /root/calcescala/dist
-            rm -rf /root/calcescala/dist/*
-            cp -r ./dist/* /root/calcescala/dist/
             cd /root/calcescala
             npm install --omit=dev
             echo "Deploy concluído em $(date)"
