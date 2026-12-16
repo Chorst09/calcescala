@@ -26,18 +26,29 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Deploy to VPS
+      - name: Limpar dist antigo no VPS
+        uses: appleboy/ssh-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_KEY }}
+          port: 22
+          script: |
+            rm -rf /root/calcescala/dist
+            mkdir -p /root/calcescala/dist
+
+      - name: Copiar dist para VPS
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
           port: 22
-          source: "dist/*,nginx/calcescala.conf"
+          source: "dist/"
           target: "/root/calcescala/"
           strip_components: 0
 
-      - name: Run post-deploy commands
+      - name: Iniciar app e configurar Nginx
         uses: appleboy/ssh-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
