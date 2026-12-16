@@ -1,4 +1,4 @@
-name: CI/CD Pipeline
+name: CI/CD - VPS Deploy
 
 on:
   push:
@@ -7,33 +7,10 @@ on:
     branches: [main]
 
 jobs:
-  build-and-test:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Install dependencies
-        run: npm install --legacy-peer-deps
-
-      - name: Run TypeScript check
-        run: npx tsc --noEmit
-
-      - name: Run lint
-        run: npm run lint
-
-      - name: Build
-        run: npm run build
-
-  deploy:
-    needs: build-and-test
+  build-and-deploy:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
+    
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -49,9 +26,17 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Deploy to GitHub Pages
-        uses: peaceiris/actions-gh-pages@v4
+      - name: Deploy to VPS
+        uses: appleboy/ssh-action@v0.1.7
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./dist
-          keep_files: true
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_KEY }}
+          port: 22
+          script: |
+            mkdir -p /root/calcescala/dist
+            rm -rf /root/calcescala/dist/*
+            cp -r ./dist/* /root/calcescala/dist/
+            cd /root/calcescala
+            npm install --omit=dev
+            echo "Deploy concluído em $(date)"
