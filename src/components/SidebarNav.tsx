@@ -122,19 +122,31 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     onCloseMobile();
   };
 
+  const isDark = activeScale.darkMode;
+
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-gradient-to-b from-slate-950 via-[#0a1324] to-slate-950 text-slate-100">
+    <div className={`flex flex-col h-full text-sm transition-colors duration-200 ${
+      isDark
+        ? 'bg-gradient-to-b from-slate-950 via-[#0a1324] to-slate-950 text-slate-100'
+        : 'bg-white text-slate-800 border-r border-slate-200'
+    }`}>
       {/* Brand Header */}
-      <div className="wfm-hero-rays px-4 h-14 flex items-center justify-between border-b border-slate-800/80 shrink-0">
+      <div className={`wfm-hero-rays px-4 h-14 flex items-center justify-between shrink-0 ${
+        isDark ? 'border-b border-slate-800/80' : 'border-b border-slate-200'
+      }`}>
         <button
           type="button"
           onClick={() => handleSelect('home')}
-          className="relative z-10 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 rounded"
+          className="relative z-10 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded"
         >
-          <div className="text-base font-extrabold tracking-tight bg-gradient-to-r from-white via-emerald-200 to-sky-300 bg-clip-text text-transparent">
+          <div className={`text-base font-extrabold tracking-tight ${
+            isDark
+              ? 'bg-gradient-to-r from-white via-emerald-200 to-sky-300 bg-clip-text text-transparent'
+              : 'text-emerald-700'
+          }`}>
             WFM Pro
           </div>
-          <div className="text-[11px] text-slate-400 leading-none">
+          <div className={`text-[11px] leading-none ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
             EC 141/2026 &amp; Escalas
           </div>
         </button>
@@ -142,14 +154,16 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           type="button"
           onClick={onCloseMobile}
           aria-label="Fechar menu"
-          className="relative z-10 lg:hidden p-1.5 rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+          className={`relative z-10 lg:hidden p-1.5 rounded-lg cursor-pointer ${
+            isDark ? 'text-slate-400 hover:bg-slate-800 hover:text-white' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+          }`}
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       {/* Primary Action CTA */}
-      <div className="p-4 border-b border-slate-800/80 space-y-2 shrink-0">
+      <div className={`p-4 space-y-2 shrink-0 ${isDark ? 'border-b border-slate-800/80' : 'border-b border-slate-200'}`}>
         <button
           type="button"
           onClick={() => {
@@ -167,9 +181,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             onOpenBatchModal();
             onCloseMobile();
           }}
-          className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-800/80 hover:bg-slate-800 border border-slate-700/70 text-slate-200 transition-colors cursor-pointer"
+          className={`w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+            isDark
+              ? 'bg-slate-800/80 hover:bg-slate-800 border-slate-700/70 text-slate-200'
+              : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+          }`}
         >
-          <Users className="w-3.5 h-3.5 text-sky-300" />
+          <Users className={`w-3.5 h-3.5 ${isDark ? 'text-sky-300' : 'text-sky-600'}`} />
           <span>Montar Turnos / Lote</span>
         </button>
       </div>
@@ -181,7 +199,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       >
         {groups.map((group) => (
           <div key={group.title} className="space-y-1">
-            <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            <div className={`px-3 text-[11px] font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-400'}`}>
               {group.title}
             </div>
             <div className="space-y-0.5">
@@ -193,16 +211,22 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => handleSelect(item.id)}
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer border ${
                       isActive
-                        ? 'bg-gradient-to-r from-emerald-500/20 via-teal-500/10 to-sky-500/10 text-emerald-200 font-semibold border border-emerald-400/35 shadow-sm shadow-emerald-950/50'
-                        : 'text-slate-300 hover:bg-slate-800/70 hover:text-white border border-transparent'
+                        ? isDark
+                          ? 'bg-gradient-to-r from-emerald-500/20 via-teal-500/10 to-sky-500/10 text-emerald-200 font-semibold border-emerald-400/35 shadow-sm'
+                          : 'bg-emerald-50 text-emerald-700 font-semibold border-emerald-200'
+                        : isDark
+                          ? 'text-slate-300 hover:bg-slate-800/70 hover:text-white border-transparent'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 border-transparent'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <Icon
                         className={`w-4 h-4 shrink-0 ${
-                          isActive ? 'text-emerald-300' : 'text-slate-400'
+                          isActive
+                            ? isDark ? 'text-emerald-300' : 'text-emerald-600'
+                            : isDark ? 'text-slate-400' : 'text-slate-400'
                         }`}
                       />
                       <span className="truncate">{item.label}</span>
@@ -210,7 +234,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                     {typeof item.badge === 'number' && (
                       <span
                         className={`font-mono text-[11px] tabular-nums ${
-                          isActive ? 'text-emerald-300' : 'text-slate-400'
+                          isActive
+                            ? isDark ? 'text-emerald-300' : 'text-emerald-600'
+                            : isDark ? 'text-slate-400' : 'text-slate-400'
                         }`}
                       >
                         {item.badge}
@@ -225,23 +251,21 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       </nav>
 
       {/* Footer Status & Theme */}
-      <div className="p-4 border-t border-slate-800/80 bg-slate-950/60 space-y-3 shrink-0">
+      <div className={`p-4 space-y-3 shrink-0 ${
+        isDark ? 'border-t border-slate-800/80 bg-slate-950/60' : 'border-t border-slate-200 bg-slate-50'
+      }`}>
         <div className="text-xs space-y-1">
-          <div className="text-[11px] bg-gradient-to-r from-emerald-300 to-sky-300 bg-clip-text text-transparent font-semibold truncate">
+          <div className={`text-[11px] font-semibold truncate ${
+            isDark ? 'bg-gradient-to-r from-emerald-300 to-sky-300 bg-clip-text text-transparent' : 'text-emerald-700'
+          }`}>
             {activeScale.companyName || activeScale.scaleUnit || 'Empresa Matriz'}
           </div>
-          <div className="font-semibold text-white truncate">
+          <div className={`font-semibold truncate ${isDark ? 'text-white' : 'text-slate-800'}`}>
             {activeScale.scaleName}
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
+          <div className={`flex items-center justify-between text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
             <span className="font-mono">Modelo {activeScale.scaleModel}</span>
-            <span
-              className={
-                hasUnsavedChanges
-                  ? 'text-amber-400 font-semibold'
-                  : 'text-emerald-400 font-semibold'
-              }
-            >
+            <span className={hasUnsavedChanges ? 'text-amber-500 font-semibold' : 'text-emerald-500 font-semibold'}>
               {hasUnsavedChanges ? 'Pendente' : 'Salvo'}
             </span>
           </div>
@@ -250,14 +274,18 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         <button
           type="button"
           onClick={onToggleDarkMode}
-          className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800/80 hover:bg-slate-800 border border-slate-700/70 text-slate-200 transition-colors cursor-pointer"
+          className={`w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+            isDark
+              ? 'bg-slate-800/80 hover:bg-slate-800 border-slate-700/70 text-slate-200'
+              : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-700'
+          }`}
         >
-          {activeScale.darkMode ? (
+          {isDark ? (
             <Sun className="w-3.5 h-3.5 text-amber-400" />
           ) : (
-            <Moon className="w-3.5 h-3.5 text-sky-300" />
+            <Moon className="w-3.5 h-3.5 text-sky-500" />
           )}
-          <span>{activeScale.darkMode ? 'Tema Claro' : 'Tema Escuro'}</span>
+          <span>{isDark ? 'Tema Claro' : 'Tema Escuro'}</span>
         </button>
       </div>
     </div>
@@ -266,7 +294,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   return (
     <>
       {/* Desktop Fixed/Sticky Left Rail */}
-      <aside className="hidden lg:block lg:w-64 lg:shrink-0 sticky top-0 h-screen border-r border-slate-800 no-print">
+      <aside className={`hidden lg:block lg:w-64 lg:shrink-0 sticky top-0 h-screen no-print ${
+        isDark ? 'border-r border-slate-800' : 'border-r border-slate-200'
+      }`}>
         {sidebarContent}
       </aside>
 
@@ -277,7 +307,9 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             onClick={onCloseMobile}
             className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs"
           />
-          <aside className="relative z-10 w-64 max-w-[85vw] h-full border-r border-slate-800">
+          <aside className={`relative z-10 w-64 max-w-[85vw] h-full ${
+            isDark ? 'border-r border-slate-800' : 'border-r border-slate-200'
+          }`}>
             {sidebarContent}
           </aside>
         </div>
