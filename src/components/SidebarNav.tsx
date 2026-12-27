@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ArrowLeft,
   BarChart3,
   BookOpen,
   Building2,
@@ -27,6 +28,7 @@ interface SidebarNavProps {
   onGenerateCycle: () => void;
   onOpenBatchModal: () => void;
   onToggleDarkMode: () => void;
+  onOpenSimple: () => void;
 }
 
 interface NavGroup {
@@ -50,6 +52,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   onGenerateCycle,
   onOpenBatchModal,
   onToggleDarkMode,
+  onOpenSimple,
 }) => {
   const groups: NavGroup[] = [
     {
@@ -161,6 +164,19 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           <X className="w-4 h-4" />
         </button>
       </div>
+
+      <button
+        type="button"
+        onClick={onOpenSimple}
+        className={`flex items-center gap-2 px-4 py-3 text-xs font-semibold cursor-pointer shrink-0 ${
+          isDark
+            ? 'text-emerald-300 hover:bg-slate-800/70 border-b border-slate-800/80'
+            : 'text-emerald-700 hover:bg-emerald-50 border-b border-slate-200'
+        }`}
+      >
+        <ArrowLeft className="w-4 h-4" />
+        <span>Voltar ao passo a passo</span>
+      </button>
 
       {/* Primary Action CTA */}
       <div className={`p-4 space-y-2 shrink-0 ${isDark ? 'border-b border-slate-800/80' : 'border-b border-slate-200'}`}>

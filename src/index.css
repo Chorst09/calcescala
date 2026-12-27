@@ -110,6 +110,16 @@
   }
 }
 
+/* A escala do mês é impressa em uma página própria, na horizontal. */
+@page escala-mensal {
+  size: A4 landscape;
+  margin: 8mm;
+}
+
+.month-print {
+  page: escala-mensal;
+}
+
 @media print {
   .no-print {
     display: none !important;

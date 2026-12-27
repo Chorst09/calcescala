@@ -476,5 +476,7 @@ export function createDefaultScaleRecord(overrides?: Partial<ScaleRecord>): Scal
       ? overrides.operation.map((o) => ({ ...o }))
       : DEFAULT_OPERATION.map((o) => ({ ...o })),
     employees,
+    seriesId: overrides?.seriesId,
+    generation: overrides?.generation,
   };
 }

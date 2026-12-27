@@ -19,6 +19,7 @@ import {
 } from './components/ScaleModals';
 import { ScheduleMatrix } from './components/ScheduleMatrix';
 import { SidebarNav } from './components/SidebarNav';
+import { SimpleWorkspace } from './components/simple/SimpleWorkspace';
 import { TeamRosterView } from './components/TeamRosterView';
 import { WorkspaceToolbar } from './components/WorkspaceToolbar';
 import {
@@ -63,15 +64,36 @@ import {
   buildCsvExport,
   calculateScaleMetrics,
   formatCurrency,
-  generateFullCycleEmployees,
   getConfiguredBreakMinutes,
   minutesToTime,
   timeToMinutes,
 } from './utils/wfmEngine';
 import {
+  addAbsence,
+  createBlankScale,
+  generateScale,
+  getSeriesId,
+  openMonth,
+  removeAbsence,
+} from './utils/scaleWorkflow';
+import {
   exportIndividualEmployeePdf,
   exportScaleToPdf,
 } from './utils/pdfExporter';
+
+type ViewMode = 'simple' | 'advanced';
+
+const VIEW_MODE_KEY = 'calcescala_view_mode';
+
+function readViewMode(): ViewMode {
+  try {
+    return localStorage.getItem(VIEW_MODE_KEY) === 'advanced'
+      ? 'advanced'
+      : 'simple';
+  } catch {
+    return 'simple';
+  }
+}
 
 interface ToastState {
   message: string;
@@ -88,6 +110,10 @@ export default function App() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('home');
   const [isIndexedDbActive, setIsIndexedDbActive] = useState(true);
+  const [viewMode, setViewMode] = useState<ViewMode>(readViewMode);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const activeScaleRef = useRef(activeScale);
+  activeScaleRef.current = activeScale;
 
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [registerCompanyModalOpen, setRegisterCompanyModalOpen] =
@@ -141,8 +167,7 @@ export default function App() {
         setHasUnsavedChanges(false);
       } catch {
         if (!mounted) return;
-        const fallback = createDefaultScaleRecord();
-        fallback.employees = generateFullCycleEmployees(fallback);
+        const fallback = generateScale(createDefaultScaleRecord());
         setScales([fallback]);
         setActiveScale(fallback);
       } finally {
@@ -178,6 +203,91 @@ export default function App() {
       return nextRef;
     },
     []
+  );
+
+  const changeViewMode = useCallback((mode: ViewMode) => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem(VIEW_MODE_KEY, mode);
+    } catch {
+      // Sem localStorage, a escolha vale só até recarregar a página.
+    }
+    window.scrollTo(0, 0);
+  }, []);
+
+  // No modo simples não há botão "Salvar": cada alteração é gravada na hora.
+  useEffect(() => {
+    if (viewMode !== 'simple' || !activeScale || !hasUnsavedChanges) return;
+    wfmDb
+      .saveScale(activeScale)
+      .then((saved) => {
+        setScales((prev) => prev.map((s) => (s.id === saved.id ? saved : s)));
+        if (activeScaleRef.current === activeScale) setHasUnsavedChanges(false);
+        setSaveFailed(false);
+      })
+      .catch(() => setSaveFailed(true));
+  }, [viewMode, activeScale, hasUnsavedChanges]);
+
+  // Avisa antes de fechar ou recarregar com alterações que ainda não foram gravadas.
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsavedChanges]);
+
+  /** Grava a escala, torna-a a ativa e atualiza a lista. */
+  const activateScale = useCallback(async (scale: ScaleRecord) => {
+    const saved = await wfmDb.saveScale(scale);
+    await wfmDb.setActiveScaleId(saved.id);
+    setScales(await wfmDb.listScales());
+    setActiveScale(saved);
+    setHasUnsavedChanges(false);
+  }, []);
+
+  const handleOpenMonth = useCallback(
+    async (year: number, month: number) => {
+      if (!activeScale) return;
+      const next = openMonth(activeScale, scales, year, month);
+      if (next !== activeScale) await activateScale(next);
+    },
+    [activeScale, scales, activateScale]
+  );
+
+  const handleCreateBlankScale = useCallback(
+    async (fields: {
+      companyName: string;
+      scaleName: string;
+      scaleUnit: string;
+    }) => {
+      await activateScale(
+        createBlankScale({
+          ...fields,
+          darkMode: activeScale?.darkMode ?? false,
+          defaultSalary: activeScale?.defaultSalary ?? 2200,
+        })
+      );
+    },
+    [activeScale, activateScale]
+  );
+
+  /** Férias podem atravessar o mês: a mudança vale para todos os meses da escala. */
+  const updateAbsencesInSeries = useCallback(
+    async (change: (scale: ScaleRecord) => ScaleRecord) => {
+      if (!activeScale) return;
+      updateActiveScale(change);
+      const siblings = scales.filter(
+        (s) =>
+          s.id !== activeScale.id && getSeriesId(s) === getSeriesId(activeScale)
+      );
+      const saved = await Promise.all(
+        siblings.map((s) => wfmDb.saveScale(change(s)))
+      );
+      setScales((prev) =>
+        prev.map((s) => saved.find((item) => item.id === s.id) ?? s)
+      );
+    },
+    [activeScale, scales, updateActiveScale]
   );
 
   const handleSaveScale = useCallback(
@@ -241,11 +351,7 @@ export default function App() {
       }
       const model =
         SCALE_MODELS[activeScale.scaleModel] || SCALE_MODELS['5x2'];
-      const generatedEmployees = generateFullCycleEmployees(activeScale);
-      const nextScale: ScaleRecord = {
-        ...activeScale,
-        employees: generatedEmployees,
-      };
+      const nextScale = generateScale(activeScale);
       const nextCalc = calculateScaleMetrics(nextScale);
 
       const saved = await wfmDb.saveScale(nextScale);
@@ -316,11 +422,7 @@ export default function App() {
         setActiveTab('team');
         return;
       }
-      const generatedEmployees = generateFullCycleEmployees(target);
-      const nextScale: ScaleRecord = {
-        ...target,
-        employees: generatedEmployees,
-      };
+      const nextScale = generateScale(target);
       const nextCalc = calculateScaleMetrics(nextScale);
       const saved = await wfmDb.saveScale(nextScale);
       await wfmDb.setActiveScaleId(saved.id);
@@ -369,10 +471,7 @@ export default function App() {
           operation: nextOp,
           employees: nextEmps,
         };
-        return {
-          ...nextScale,
-          employees: generateFullCycleEmployees(nextScale),
-        };
+        return generateScale(nextScale);
       });
       showToast(`Modelo ${modelKey} aplicado ao ciclo de 4 semanas.`, 'success');
     },
@@ -383,10 +482,7 @@ export default function App() {
     (stageKey: LegalStageId) => {
       updateActiveScale((prev) => {
         const nextScale: ScaleRecord = { ...prev, legalStage: stageKey };
-        return {
-          ...nextScale,
-          employees: generateFullCycleEmployees(nextScale),
-        };
+        return generateScale(nextScale);
       });
     },
     [updateActiveScale]
@@ -421,10 +517,7 @@ export default function App() {
         }
 
         const nextScale: ScaleRecord = { ...prev, operation: op, employees };
-        return {
-          ...nextScale,
-          employees: generateFullCycleEmployees(nextScale),
-        };
+        return generateScale(nextScale);
       });
       showToast('Regime operacional aplicado e escala recalculada.', 'success');
     },
@@ -449,10 +542,7 @@ export default function App() {
           employees = employees.slice(0, clamped);
         }
         const nextScale: ScaleRecord = { ...prev, employees };
-        return {
-          ...nextScale,
-          employees: generateFullCycleEmployees(nextScale),
-        };
+        return generateScale(nextScale);
       });
     },
     [updateActiveScale]
@@ -535,10 +625,7 @@ export default function App() {
           ...prev,
           employees: [...prev.employees, ...added],
         };
-        return {
-          ...nextScale,
-          employees: generateFullCycleEmployees(nextScale),
-        };
+        return generateScale(nextScale);
       });
       showToast(
         `${qty} funcionário(s) cadastrado(s) com horário ${params.start}–${params.end} e escala atualizada!`,
@@ -588,10 +675,7 @@ export default function App() {
           shiftLabel: `${start}–${end}`,
         }));
         const nextScale: ScaleRecord = { ...prev, employees: nextEmployees };
-        return {
-          ...nextScale,
-          employees: generateFullCycleEmployees(nextScale),
-        };
+        return generateScale(nextScale);
       });
       showToast(
         `Horário ${start}–${end} aplicado a todos e escala regenerada!`,
@@ -642,10 +726,7 @@ export default function App() {
       });
 
       const draftScale: ScaleRecord = { ...activeScale, employees: baseList };
-      const generatedScale: ScaleRecord = {
-        ...draftScale,
-        employees: generateFullCycleEmployees(draftScale),
-      };
+      const generatedScale = generateScale(draftScale);
       const nextCalc = calculateScaleMetrics(generatedScale);
 
       const saved = await wfmDb.saveScale(generatedScale);
@@ -929,10 +1010,7 @@ export default function App() {
           activeWeek: nextActiveWeek,
           holidays: nextHolidays,
         };
-        return {
-          ...nextScale,
-          employees: generateFullCycleEmployees(nextScale),
-        };
+        return generateScale(nextScale);
       });
       showToast('Competência do calendário atualizada!', 'success');
     },
@@ -1008,7 +1086,7 @@ export default function App() {
         ...prev,
         absences: [...(prev.absences ?? []), absence],
       }));
-      showToast('Férias / Ausência lançada na escala!', 'success');
+      showToast('Ausência lançada! Gere a escala novamente para redistribuir a equipe.', 'success');
     },
     [updateActiveScale, showToast]
   );
@@ -1091,6 +1169,7 @@ export default function App() {
         created = {
           ...cloned,
           id: `scale_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          seriesId: undefined,
           companyName: params.companyName,
           scaleName: params.name,
           scaleUnit: params.unit,
@@ -1137,7 +1216,7 @@ export default function App() {
         });
 
         if (params.template !== 'blank') {
-          created.employees = generateFullCycleEmployees(created);
+          created = generateScale(created);
         }
       }
 
@@ -1248,6 +1327,7 @@ export default function App() {
       const copy: ScaleRecord = {
         ...(JSON.parse(JSON.stringify(source)) as ScaleRecord),
         id: `scale_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        seriesId: undefined,
         scaleName: `${source.scaleName} (Cópia)`,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -1279,12 +1359,13 @@ export default function App() {
           ? activeScale
           : remaining[0];
     } else {
-      const fresh = createDefaultScaleRecord({
-        scaleName: 'Escala Operacional Padrão',
-        scaleUnit: 'Unidade Principal',
-        darkMode: activeScale?.darkMode ?? false,
-      });
-      fresh.employees = generateFullCycleEmployees(fresh);
+      const fresh = generateScale(
+        createDefaultScaleRecord({
+          scaleName: 'Escala Operacional Padrão',
+          scaleUnit: 'Unidade Principal',
+          darkMode: activeScale?.darkMode ?? false,
+        })
+      );
       nextActive = await wfmDb.saveScale(fresh);
       remaining = [nextActive];
     }
@@ -1399,6 +1480,7 @@ export default function App() {
       const copy: ScaleRecord = {
         ...(JSON.parse(JSON.stringify(entry.scaleData)) as ScaleRecord),
         id: `scale_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        seriesId: undefined,
         scaleName: `${entry.scaleName} (Gerada)`,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -1533,6 +1615,35 @@ export default function App() {
     );
   }
 
+  if (viewMode === 'simple') {
+    return (
+      <SimpleWorkspace
+        scale={activeScale}
+        scales={scales}
+        calc={calc}
+        saveState={
+          saveFailed ? 'failed' : hasUnsavedChanges ? 'saving' : 'saved'
+        }
+        onUpdateScale={updateActiveScale}
+        onSwitchScale={handleSwitchScale}
+        onOpenMonth={handleOpenMonth}
+        onCreateScale={handleCreateBlankScale}
+        onAddAbsence={(absence) =>
+          updateAbsencesInSeries((s) => addAbsence(s, absence))
+        }
+        onRemoveAbsence={(absenceId) =>
+          updateAbsencesInSeries((s) => removeAbsence(s, absenceId))
+        }
+        onGenerate={() => handleGenerateCycle(false)}
+        onToggleDarkMode={handleToggleDarkMode}
+        onOpenAdvanced={() => {
+          setActiveTab('home');
+          changeViewMode('advanced');
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen flex wfm-app-canvas text-slate-900 dark:text-slate-100 transition-colors">
       {/* Toast Notification */}
@@ -1566,6 +1677,7 @@ export default function App() {
         onGenerateCycle={() => handleGenerateCycle(true)}
         onOpenBatchModal={() => setBatchModalOpen(true)}
         onToggleDarkMode={handleToggleDarkMode}
+        onOpenSimple={() => changeViewMode('simple')}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">

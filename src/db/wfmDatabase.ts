@@ -12,7 +12,7 @@ import type {
   ScaleRecord,
 } from '../types/wfm';
 import { getDaysInMonth } from '../constants/brazilHolidays';
-import { generateFullCycleEmployees } from '../utils/wfmEngine';
+import { generateScale } from '../utils/scaleWorkflow';
 
 const DB_NAME = 'WFMProDatabase';
 const DB_VERSION = 2;
@@ -214,8 +214,7 @@ class WfmDatabaseService {
     let activeScaleId = await this.getActiveScaleId();
 
     if (scales.length === 0) {
-      const starter = createDefaultScaleRecord();
-      starter.employees = generateFullCycleEmployees(starter);
+      const starter = generateScale(createDefaultScaleRecord());
       await this.saveScale(starter);
       await this.setActiveScaleId(starter.id);
       scales = [starter];

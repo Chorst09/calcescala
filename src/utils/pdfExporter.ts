@@ -31,7 +31,7 @@ function getLastY(doc: jsPDF, fallbackY: number): number {
   return internal.lastAutoTable?.finalY ?? fallbackY;
 }
 
-function sanitizeFileName(raw: string): string {
+export function sanitizeFileName(raw: string): string {
   return (
     raw
       .normalize('NFD')
