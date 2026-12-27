@@ -6,11 +6,12 @@ on:
   pull_request:
     branches: [main]
 
-jobs:
-  build-and-deploy:
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+permissions:
+  contents: read
 
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,13 +22,47 @@ jobs:
           node-version: '22'
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: npm ci --legacy-peer-deps
+
+      - name: Tipos
+        run: npm run lint
 
       - name: Testes
         run: npm test
 
       - name: Build
         run: npm run build
+
+      # O Node vai junto, para não depender da versão instalada no servidor.
+      - name: Montar pacote
+        run: |
+          mkdir pacote
+          cp -r dist dist-server/server.mjs deploy/ativar.sh pacote/
+          cp "$(readlink -f "$(which node)")" pacote/node
+          tar -czf pacote.tgz -C pacote .
+
+      - name: Guardar pacote
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pacote
+          path: pacote.tgz
+          retention-days: 7
+
+  publicar:
+    needs: verificar
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Duas publicações ao mesmo tempo mexeriam nas mesmas pastas do servidor.
+    concurrency:
+      group: publicar-vps
+      cancel-in-progress: false
+
+    steps:
+      - name: Baixar pacote
+        uses: actions/download-artifact@v4
+        with:
+          name: pacote
 
       - name: Setup SSH key
         run: |
@@ -36,23 +71,19 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -H ${{ secrets.VPS_HOST }} >> ~/.ssh/known_hosts
 
-      - name: Limpar dist antigo no VPS
+      - name: Copiar pacote para o VPS
         run: |
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} \
-            "rm -rf /root/calcescala/dist && mkdir -p /root/calcescala/dist"
+          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no pacote.tgz \
+            ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:/root/calcescala/pacote.tgz
 
-      - name: Copiar dist para VPS
-        run: |
-          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -r dist/* \
-            ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:/root/calcescala/dist/
-
-      - name: Reiniciar app e recarregar Nginx
+      - name: Ativar a versão nova
         run: |
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} << 'ENDSSH'
-            which serve || npm install -g serve
-            pm2 delete calcescala 2>/dev/null || true
-            pm2 start serve --name "calcescala" -- -s /root/calcescala/dist -l 3007
-            pm2 save
-            nginx -t && systemctl reload nginx
-            echo "Deploy concluido em $(date)"
+            set -e
+            cd /root/calcescala
+            rm -rf nova
+            mkdir nova
+            tar -xzf pacote.tgz -C nova
+            rm pacote.tgz
+            bash nova/ativar.sh
           ENDSSH

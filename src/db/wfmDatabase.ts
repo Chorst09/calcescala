@@ -1,28 +1,25 @@
-import {
-  SCALE_MODELS,
-  createDefaultScaleRecord,
-  createEmptyMonthExtraDays,
-  createEmptyWeek,
-} from '../constants/wfmRules';
+import { ApiError, api } from '../api/client';
+import { createDefaultScaleRecord } from '../constants/wfmRules';
+import type {
+  AuditSnapshotSummary,
+  GeneratedScaleSummary,
+  RecordKind,
+  ScaleChanges,
+  SharedScale,
+  StoredScale,
+} from '../types/api';
 import type {
   AuditSnapshot,
-  Employee,
   GeneratedScaleEntry,
-  ScaleCalculationResult,
   ScaleRecord,
 } from '../types/wfm';
-import { getDaysInMonth } from '../constants/brazilHolidays';
 import { generateScale } from '../utils/scaleWorkflow';
+import { calculateScaleMetrics } from '../utils/wfmEngine';
+import type { LocalData } from './localScales';
+import { normalizeScale } from './normalizeScale';
 
-const DB_NAME = 'WFMProDatabase';
-const DB_VERSION = 2;
-const STORE_SCALES = 'scales';
-const STORE_SNAPSHOTS = 'audit_snapshots';
-const STORE_GENERATED = 'generated_scales';
-const STORE_META = 'meta';
-
-const LEGACY_STORAGE_KEY = 'escalas_wfm_5x2_db_v1';
-const FALLBACK_STORAGE_KEY = 'wfm_pro_idb_fallback_v1';
+const ACTIVE_KEY_PREFIX = 'calcescala_escala_aberta_';
+const THEME_KEY = 'calcescala_tema';
 
 export interface DatabaseBackupPayload {
   schemaVersion: number;
@@ -33,358 +30,342 @@ export interface DatabaseBackupPayload {
   generatedScales?: GeneratedScaleEntry[];
 }
 
-interface FallbackStore {
-  activeScaleId: string | null;
-  scales: Record<string, ScaleRecord>;
-  auditSnapshots: Record<string, AuditSnapshot>;
-  generatedScales: Record<string, GeneratedScaleEntry>;
+export interface SaveOutcome {
+  scale: ScaleRecord;
+  /** Verdadeiro quando a pessoa preferiu a versão de outra e descartou a sua. */
+  replaced: boolean;
 }
 
-function readFallbackStore(): FallbackStore {
+export interface ScaleConflict {
+  mine: ScaleRecord;
+  updatedBy: string;
+  deleted: boolean;
+}
+
+export type ConflictChoice = 'mine' | 'theirs';
+
+interface DatabaseHooks {
+  /** Escala com alterações na tela que ainda não foram gravadas. */
+  isDirty: (scaleId: string) => boolean;
+  resolveConflict: (conflict: ScaleConflict) => Promise<ConflictChoice>;
+}
+
+interface CachedScale {
+  scale: ScaleRecord;
+  version: number;
+}
+
+interface SaveJob {
+  next: ScaleRecord | null;
+  waiters: {
+    resolve: (outcome: SaveOutcome) => void;
+    reject: (err: unknown) => void;
+  }[];
+}
+
+function readPreference(key: string): string | null {
   try {
-    const raw = localStorage.getItem(FALLBACK_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<FallbackStore>;
-      return {
-        activeScaleId: parsed.activeScaleId ?? null,
-        scales: parsed.scales ?? {},
-        auditSnapshots: parsed.auditSnapshots ?? {},
-        generatedScales: parsed.generatedScales ?? {},
-      };
-    }
+    return localStorage.getItem(key);
   } catch {
-    // ignore
+    return null;
   }
-  return {
-    activeScaleId: null,
-    scales: {},
-    auditSnapshots: {},
-    generatedScales: {},
-  };
 }
 
-function writeFallbackStore(data: FallbackStore): void {
+function writePreference(key: string, value: string): void {
   try {
-    localStorage.setItem(FALLBACK_STORAGE_KEY, JSON.stringify(data));
+    localStorage.setItem(key, value);
   } catch {
-    // ignore storage quota errors
+    // Sem localStorage, a escolha vale só até recarregar a página.
   }
 }
 
-function openIDB(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') {
-    return Promise.resolve(null);
-  }
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_SCALES)) {
-          const scalesStore = db.createObjectStore(STORE_SCALES, {
-            keyPath: 'id',
-          });
-          scalesStore.createIndex('updatedAt', 'updatedAt', { unique: false });
-          scalesStore.createIndex('scaleModel', 'scaleModel', {
-            unique: false,
-          });
-        }
-        if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) {
-          const snapStore = db.createObjectStore(STORE_SNAPSHOTS, {
-            keyPath: 'id',
-          });
-          snapStore.createIndex('scaleId', 'scaleId', { unique: false });
-          snapStore.createIndex('createdAt', 'createdAt', { unique: false });
-        }
-        if (!db.objectStoreNames.contains(STORE_GENERATED)) {
-          const genStore = db.createObjectStore(STORE_GENERATED, {
-            keyPath: 'id',
-          });
-          genStore.createIndex('scaleId', 'scaleId', { unique: false });
-          genStore.createIndex('generatedAt', 'generatedAt', { unique: false });
-        }
-        if (!db.objectStoreNames.contains(STORE_META)) {
-          db.createObjectStore(STORE_META, { keyPath: 'key' });
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
+export function readDarkMode(): boolean {
+  return readPreference(THEME_KEY) === 'escuro';
+}
+
+function toShared(scale: ScaleRecord): SharedScale {
+  const { darkMode, activeWeek, chartDayIdx, ...shared } = scale;
+  return shared;
+}
+
+function fromShared(shared: Partial<ScaleRecord>): ScaleRecord {
+  return normalizeScale({
+    ...shared,
+    darkMode: readDarkMode(),
+    activeWeek: 0,
+    chartDayIdx: 0,
   });
 }
 
-function txRequest<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+function contentKey(scale: ScaleRecord): string {
+  return JSON.stringify({ ...toShared(scale), updatedAt: undefined });
 }
 
-function normalizeEmployee(emp: Partial<Employee>, idx: number, defaultSalary: number): Employee {
-  const weeks = Array.isArray(emp.weeks) && emp.weeks.length === 4
-    ? (emp.weeks.map((wk) => ({ ...createEmptyWeek(), ...(wk || {}) })) as Employee['weeks'])
-    : ([
-        createEmptyWeek(),
-        createEmptyWeek(),
-        createEmptyWeek(),
-        createEmptyWeek(),
-      ] as Employee['weeks']);
-  const extraRaw = Array.isArray(emp.monthExtraDays)
-    ? emp.monthExtraDays
-    : createEmptyMonthExtraDays();
-  const defExtra = createEmptyMonthExtraDays();
-  return {
-    id: emp.id || `emp_norm_${idx}_${Date.now()}`,
-    name: emp.name || `Colaborador ${idx + 1}`,
-    role: emp.role || 'Operacional',
-    salary: Math.max(0, Number(emp.salary ?? defaultSalary) || 0),
-    art386: Boolean(emp.art386),
-    employeeCode: emp.employeeCode || `MAT-${String(idx + 1).padStart(3, '0')}`,
-    admissionDate: emp.admissionDate,
-    contractType: emp.contractType || 'clt',
-    costCenter: emp.costCenter,
-    preferredRestDay: emp.preferredRestDay || 'none',
-    restrictNightShift: Boolean(emp.restrictNightShift),
-    shiftMode: emp.shiftMode,
-    shiftStart: emp.shiftStart,
-    shiftEnd: emp.shiftEnd,
-    shiftLabel: emp.shiftLabel,
-    weeks,
-    monthExtraDays: [
-      extraRaw[0] ?? defExtra[0],
-      extraRaw[1] ?? defExtra[1],
-      extraRaw[2] ?? defExtra[2],
-    ],
+/** Traz o conteúdo gravado por outra pessoa sem mexer no que está aberto na tela. */
+export function keepViewState(
+  next: ScaleRecord,
+  current: ScaleRecord
+): ScaleRecord {
+  const { darkMode, activeWeek, chartDayIdx } = current;
+  return { ...next, darkMode, activeWeek, chartDayIdx };
+}
+
+function createId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function summarizeShifts(scale: ScaleRecord): string {
+  const buckets = new Map<string, number>();
+  scale.employees.forEach((emp) => {
+    const key =
+      emp.shiftMode === 'fixed' && emp.shiftStart && emp.shiftEnd
+        ? `${emp.shiftStart}–${emp.shiftEnd}`
+        : 'Automático';
+    buckets.set(key, (buckets.get(key) || 0) + 1);
+  });
+  return (
+    Array.from(buckets.entries())
+      .map(([slot, count]) => `${count}× ${slot}`)
+      .join(' · ') || 'Sem equipe'
+  );
+}
+
+/**
+ * Cópia em memória das escalas do banco central. Cada escala tem uma versão:
+ * o servidor só aceita a gravação de quem partiu da versão mais recente.
+ */
+export class WfmDatabaseService {
+  private cache = new Map<string, CachedScale>();
+  private jobs = new Map<string, SaveJob>();
+  private rev = 0;
+  private activeKey = ACTIVE_KEY_PREFIX;
+  private hooks: DatabaseHooks = {
+    isDirty: () => false,
+    resolveConflict: async () => 'theirs',
   };
-}
 
-function normalizeScale(raw: Partial<ScaleRecord>): ScaleRecord {
-  const base = createDefaultScaleRecord({
-    ...raw,
-    companyName: raw.companyName || raw.scaleUnit || 'Empresa Matriz',
-  });
-  if (!SCALE_MODELS[base.scaleModel]) {
-    base.scaleModel = '5x2';
-  }
-  const daysInMonth = getDaysInMonth(
-    base.calendarYear ?? 2026,
-    base.calendarMonth ?? 12
-  );
-  if (base.activeWeek > 3 && daysInMonth <= 28) {
-    base.activeWeek = 0;
-  }
-  base.employees = (base.employees || []).map((emp, idx) =>
-    normalizeEmployee(emp, idx, base.defaultSalary)
-  );
-  return base;
-}
-
-class WfmDatabaseService {
-  private dbPromise: Promise<IDBDatabase | null> | null = null;
-  private usingIndexedDB = true;
-
-  private async getDB(): Promise<IDBDatabase | null> {
-    if (!this.dbPromise) {
-      this.dbPromise = openIDB();
-    }
-    const db = await this.dbPromise;
-    this.usingIndexedDB = db !== null;
-    return db;
+  public setUser(userId: string): void {
+    this.activeKey = `${ACTIVE_KEY_PREFIX}${userId}`;
   }
 
-  public isIndexedDBActive(): boolean {
-    return this.usingIndexedDB;
+  public setHooks(hooks: DatabaseHooks): void {
+    this.hooks = hooks;
   }
 
   public async initializeAndLoad(): Promise<{
     scales: ScaleRecord[];
     activeScaleId: string;
-    snapshots: AuditSnapshot[];
-    generatedScales: GeneratedScaleEntry[];
+    snapshots: AuditSnapshotSummary[];
+    generatedScales: GeneratedScaleSummary[];
   }> {
-    const db = await this.getDB();
-
-    // Check legacy migration from single-file HTML localStorage
-    await this.migrateLegacyLocalStorageIfNeeded(db);
-
-    let scales = await this.listScales();
-    let activeScaleId = await this.getActiveScaleId();
-
-    if (scales.length === 0) {
-      const starter = generateScale(createDefaultScaleRecord());
-      await this.saveScale(starter);
-      await this.setActiveScaleId(starter.id);
-      scales = [starter];
-      activeScaleId = starter.id;
-    }
-
-    if (!activeScaleId || !scales.some((s) => s.id === activeScaleId)) {
-      activeScaleId = scales[0].id;
-      await this.setActiveScaleId(activeScaleId);
-    }
-
     const [snapshots, generatedScales] = await Promise.all([
       this.listAllSnapshots(),
       this.listGeneratedScales(),
+      this.sync(),
     ]);
+    await this.ensureNotEmpty();
+    const scales = await this.listScales();
+    let activeScaleId = await this.getActiveScaleId();
+    if (!activeScaleId || !this.cache.has(activeScaleId)) {
+      activeScaleId = scales[0].id;
+      await this.setActiveScaleId(activeScaleId);
+    }
     return { scales, activeScaleId, snapshots, generatedScales };
   }
 
-  private async migrateLegacyLocalStorageIfNeeded(
-    db: IDBDatabase | null
-  ): Promise<void> {
-    try {
-      const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (!legacyRaw) return;
-      const parsed = JSON.parse(legacyRaw) as {
-        activeId?: string;
-        scales?: Record<string, Partial<ScaleRecord>>;
-      };
-      if (!parsed || !parsed.scales || typeof parsed.scales !== 'object') {
-        return;
-      }
+  /** Sem nenhuma escala no banco, cria uma de exemplo. */
+  public async ensureNotEmpty(): Promise<void> {
+    if (this.cache.size > 0) return;
+    await this.saveScale(generateScale(createDefaultScaleRecord()));
+  }
 
-      const existingScales = await this.listScales();
-      if (existingScales.length > 0) return;
-
-      const entries = Object.values(parsed.scales);
-      for (const item of entries) {
-        const normalized = normalizeScale(item);
-        if (db) {
-          const tx = db.transaction(STORE_SCALES, 'readwrite');
-          await txRequest(tx.objectStore(STORE_SCALES).put(normalized));
-        } else {
-          const fb = readFallbackStore();
-          fb.scales[normalized.id] = normalized;
-          writeFallbackStore(fb);
-        }
+  /** Busca o que mudou no banco. Devolve se alguma escala daqui mudou. */
+  public async sync(): Promise<boolean> {
+    const changes = await api<ScaleChanges>('GET', `/scales?since=${this.rev}`);
+    let changed = false;
+    let held = false;
+    for (const stored of changes.scales) {
+      const known = this.cache.get(stored.id);
+      if (known ? stored.version <= known.version : stored.deleted) continue;
+      if (this.jobs.has(stored.id) || this.hooks.isDirty(stored.id)) {
+        // Atualizar agora esconderia o conflito com o que está sendo editado.
+        held = true;
+        continue;
       }
-
-      if (parsed.activeId) {
-        await this.setActiveScaleId(parsed.activeId);
-      }
-    } catch {
-      // Ignore malformed legacy storage
+      this.remember(stored);
+      changed = true;
     }
+    if (!held) this.rev = Math.max(this.rev, changes.rev);
+    return changed;
+  }
+
+  private remember(stored: StoredScale): void {
+    if (stored.deleted) {
+      this.cache.delete(stored.id);
+      return;
+    }
+    this.cache.set(stored.id, {
+      scale: fromShared(stored.data),
+      version: stored.version,
+    });
+  }
+
+  /** O tema é uma escolha de cada navegador, não da escala. */
+  public setDarkMode(darkMode: boolean): void {
+    writePreference(THEME_KEY, darkMode ? 'escuro' : 'claro');
+    for (const entry of this.cache.values()) {
+      entry.scale = { ...entry.scale, darkMode };
+    }
+  }
+
+  public getScale(scaleId: string): ScaleRecord | undefined {
+    return this.cache.get(scaleId)?.scale;
   }
 
   public async listScales(): Promise<ScaleRecord[]> {
-    const db = await this.getDB();
-    if (db) {
-      const tx = db.transaction(STORE_SCALES, 'readonly');
-      const items = await txRequest(tx.objectStore(STORE_SCALES).getAll());
-      return (items as ScaleRecord[])
-        .map(normalizeScale)
-        .sort(
-          (a, b) =>
-            new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-        );
-    }
-    const fb = readFallbackStore();
-    return Object.values(fb.scales)
-      .map(normalizeScale)
-      .sort(
-        (a, b) =>
-          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-      );
+    return [...this.cache.values()]
+      .map((entry) => entry.scale)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
   public async saveScale(scale: ScaleRecord): Promise<ScaleRecord> {
-    const toSave: ScaleRecord = {
-      ...scale,
-      updatedAt: new Date().toISOString(),
-      createdAt: scale.createdAt || new Date().toISOString(),
-    };
-    const db = await this.getDB();
-    if (db) {
-      const tx = db.transaction(STORE_SCALES, 'readwrite');
-      await txRequest(tx.objectStore(STORE_SCALES).put(toSave));
-    } else {
-      const fb = readFallbackStore();
-      fb.scales[toSave.id] = toSave;
-      writeFallbackStore(fb);
+    return (await this.saveScaleWithOutcome(scale)).scale;
+  }
+
+  /**
+   * Grava uma escala por vez, em ordem. Alterações feitas durante uma gravação
+   * se juntam: só a mais recente segue para o servidor.
+   */
+  public saveScaleWithOutcome(scale: ScaleRecord): Promise<SaveOutcome> {
+    return new Promise((resolve, reject) => {
+      const running = this.jobs.get(scale.id);
+      if (running) {
+        running.next = scale;
+        running.waiters.push({ resolve, reject });
+        return;
+      }
+      const job: SaveJob = { next: scale, waiters: [{ resolve, reject }] };
+      this.jobs.set(scale.id, job);
+      void this.runJob(scale.id, job);
+    });
+  }
+
+  private async runJob(id: string, job: SaveJob): Promise<void> {
+    while (job.next) {
+      const scale = job.next;
+      const waiters = job.waiters;
+      job.next = null;
+      job.waiters = [];
+      try {
+        const saved = await this.put(scale);
+        waiters.forEach((w) => w.resolve({ scale: saved, replaced: false }));
+      } catch (err) {
+        waiters.push(...job.waiters);
+        job.waiters = [];
+        const mine = job.next ?? scale;
+        job.next = null;
+        if (!(err instanceof ApiError && err.status === 409)) {
+          waiters.forEach((w) => w.reject(err));
+          break;
+        }
+        const { current } = err.body as { current: StoredScale | null };
+        const choice = await this.hooks.resolveConflict({
+          mine,
+          updatedBy: current?.updatedBy ?? '',
+          deleted: !current || current.deleted,
+        });
+        if (current) this.remember(current);
+        else this.cache.delete(id);
+        if (choice === 'mine') {
+          job.next = mine;
+          job.waiters = waiters;
+          continue;
+        }
+        try {
+          await this.ensureNotEmpty();
+          const theirs = this.getScale(id) ?? (await this.listScales())[0];
+          waiters.forEach((w) =>
+            w.resolve({ scale: keepViewState(theirs, mine), replaced: true })
+          );
+        } catch (failure) {
+          waiters.forEach((w) => w.reject(failure));
+        }
+      }
     }
-    return toSave;
+    this.jobs.delete(id);
+  }
+
+  private async put(scale: ScaleRecord): Promise<ScaleRecord> {
+    const known = this.cache.get(scale.id);
+    if (known && contentKey(known.scale) === contentKey(scale)) {
+      return { ...scale, updatedAt: known.scale.updatedAt };
+    }
+    const stored = await api<StoredScale>(
+      'PUT',
+      `/scales/${encodeURIComponent(scale.id)}`,
+      { scale: toShared(scale), baseVersion: known?.version ?? null }
+    );
+    const saved = { ...scale, updatedAt: stored.data.updatedAt };
+    this.cache.set(scale.id, { scale: saved, version: stored.version });
+    return saved;
   }
 
   public async deleteScale(scaleId: string): Promise<void> {
-    const db = await this.getDB();
-    if (db) {
-      const tx = db.transaction([STORE_SCALES, STORE_SNAPSHOTS], 'readwrite');
-      await txRequest(tx.objectStore(STORE_SCALES).delete(scaleId));
-      const snapStore = tx.objectStore(STORE_SNAPSHOTS);
-      const allSnaps = (await txRequest(snapStore.getAll())) as AuditSnapshot[];
-      for (const snap of allSnaps) {
-        if (snap.scaleId === scaleId) {
-          await txRequest(snapStore.delete(snap.id));
-        }
-      }
-    } else {
-      const fb = readFallbackStore();
-      delete fb.scales[scaleId];
-      for (const key of Object.keys(fb.auditSnapshots)) {
-        if (fb.auditSnapshots[key].scaleId === scaleId) {
-          delete fb.auditSnapshots[key];
-        }
-      }
-      writeFallbackStore(fb);
-    }
+    await api('DELETE', `/scales/${encodeURIComponent(scaleId)}`);
+    this.cache.delete(scaleId);
   }
 
   public async getActiveScaleId(): Promise<string | null> {
-    const db = await this.getDB();
-    if (db) {
-      const tx = db.transaction(STORE_META, 'readonly');
-      const rec = (await txRequest(
-        tx.objectStore(STORE_META).get('activeScaleId')
-      )) as { key: string; value: string | null } | undefined;
-      return rec?.value ?? null;
-    }
-    return readFallbackStore().activeScaleId;
+    return readPreference(this.activeKey);
   }
 
-  public async setActiveScaleId(scaleId: string | null): Promise<void> {
-    const db = await this.getDB();
-    if (db) {
-      const tx = db.transaction(STORE_META, 'readwrite');
-      await txRequest(
-        tx.objectStore(STORE_META).put({ key: 'activeScaleId', value: scaleId })
-      );
-    } else {
-      const fb = readFallbackStore();
-      fb.activeScaleId = scaleId;
-      writeFallbackStore(fb);
-    }
+  public async setActiveScaleId(scaleId: string): Promise<void> {
+    writePreference(this.activeKey, scaleId);
   }
 
-  public async listAllSnapshots(): Promise<AuditSnapshot[]> {
-    const db = await this.getDB();
-    if (db) {
-      const tx = db.transaction(STORE_SNAPSHOTS, 'readonly');
-      const items = (await txRequest(
-        tx.objectStore(STORE_SNAPSHOTS).getAll()
-      )) as AuditSnapshot[];
-      return items.sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
-    }
-    const fb = readFallbackStore();
-    return Object.values(fb.auditSnapshots).sort(
-      (a, b) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  // ---- Snapshots de auditoria e escalas geradas ----
+
+  private async addRecord(
+    kind: RecordKind,
+    summary: AuditSnapshotSummary | GeneratedScaleSummary,
+    scale: ScaleRecord
+  ): Promise<void> {
+    await api('POST', `/records/${kind}`, { summary, scale: toShared(scale) });
+  }
+
+  private async getRecordScale(
+    kind: RecordKind,
+    id: string
+  ): Promise<ScaleRecord> {
+    const record = await api<{ scale: SharedScale }>(
+      'GET',
+      `/records/${kind}/${encodeURIComponent(id)}`
     );
+    return fromShared(record.scale);
+  }
+
+  private async deleteRecord(kind: RecordKind, id: string): Promise<void> {
+    await api('DELETE', `/records/${kind}/${encodeURIComponent(id)}`);
+  }
+
+  public listAllSnapshots(): Promise<AuditSnapshotSummary[]> {
+    return api('GET', '/records/snapshot');
+  }
+
+  public getSnapshotScale(snapshotId: string): Promise<ScaleRecord> {
+    return this.getRecordScale('snapshot', snapshotId);
+  }
+
+  public deleteSnapshot(snapshotId: string): Promise<void> {
+    return this.deleteRecord('snapshot', snapshotId);
   }
 
   public async createAuditSnapshot(
-    scale: ScaleRecord,
-    calc: ScaleCalculationResult
-  ): Promise<AuditSnapshot> {
-    const snapshot: AuditSnapshot = {
-      id: `snap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    scale: ScaleRecord
+  ): Promise<AuditSnapshotSummary> {
+    const calc = calculateScaleMetrics(scale);
+    const summary: AuditSnapshotSummary = {
+      id: createId('snap'),
       scaleId: scale.id,
       scaleName: scale.scaleName,
       scaleUnit: scale.scaleUnit,
@@ -397,71 +378,30 @@ class WfmDatabaseService {
       coveragePercent: calc.coveragePercent,
       totalPayroll: calc.grandTotalPayroll,
       alertsCount: calc.alerts.length,
-      alertsSummary: calc.alerts.slice(0, 6).map((a) => `${a.title}: ${a.detail}`),
-      snapshotData: JSON.parse(JSON.stringify(scale)) as ScaleRecord,
+      alertsSummary: calc.alerts
+        .slice(0, 6)
+        .map((a) => `${a.title}: ${a.detail}`),
     };
-
-    const db = await this.getDB();
-    if (db) {
-      const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
-      await txRequest(tx.objectStore(STORE_SNAPSHOTS).put(snapshot));
-    } else {
-      const fb = readFallbackStore();
-      fb.auditSnapshots[snapshot.id] = snapshot;
-      writeFallbackStore(fb);
-    }
-    return snapshot;
+    await this.addRecord('snapshot', summary, scale);
+    return summary;
   }
 
-  public async deleteSnapshot(snapshotId: string): Promise<void> {
-    const db = await this.getDB();
-    if (db) {
-      const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
-      await txRequest(tx.objectStore(STORE_SNAPSHOTS).delete(snapshotId));
-    } else {
-      const fb = readFallbackStore();
-      delete fb.auditSnapshots[snapshotId];
-      writeFallbackStore(fb);
-    }
+  public listGeneratedScales(): Promise<GeneratedScaleSummary[]> {
+    return api('GET', '/records/generated');
   }
 
-  public async listGeneratedScales(): Promise<GeneratedScaleEntry[]> {
-    const db = await this.getDB();
-    if (db && db.objectStoreNames.contains(STORE_GENERATED)) {
-      const tx = db.transaction(STORE_GENERATED, 'readonly');
-      const items = (await txRequest(
-        tx.objectStore(STORE_GENERATED).getAll()
-      )) as GeneratedScaleEntry[];
-      return items.sort(
-        (a, b) =>
-          new Date(b.generatedAt).getTime() - new Date(a.generatedAt).getTime()
-      );
-    }
-    const fb = readFallbackStore();
-    return Object.values(fb.generatedScales).sort(
-      (a, b) =>
-        new Date(b.generatedAt).getTime() - new Date(a.generatedAt).getTime()
-    );
+  public getGeneratedScale(generatedId: string): Promise<ScaleRecord> {
+    return this.getRecordScale('generated', generatedId);
   }
 
-  public async saveGeneratedScale(
-    scale: ScaleRecord,
-    calc: ScaleCalculationResult
-  ): Promise<GeneratedScaleEntry> {
-    const shiftBuckets = new Map<string, number>();
-    scale.employees.forEach((emp) => {
-      const key =
-        emp.shiftMode === 'fixed' && emp.shiftStart && emp.shiftEnd
-          ? `${emp.shiftStart}–${emp.shiftEnd}`
-          : 'Automático';
-      shiftBuckets.set(key, (shiftBuckets.get(key) || 0) + 1);
-    });
-    const shiftsSummary = Array.from(shiftBuckets.entries())
-      .map(([slot, count]) => `${count}× ${slot}`)
-      .join(' · ');
+  public deleteGeneratedScale(generatedId: string): Promise<void> {
+    return this.deleteRecord('generated', generatedId);
+  }
 
-    const entry: GeneratedScaleEntry = {
-      id: `gen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+  public async saveGeneratedScale(scale: ScaleRecord): Promise<void> {
+    const calc = calculateScaleMetrics(scale);
+    const summary: GeneratedScaleSummary = {
+      id: createId('gen'),
       scaleId: scale.id,
       scaleName: scale.scaleName,
       scaleUnit: scale.scaleUnit,
@@ -469,115 +409,98 @@ class WfmDatabaseService {
       legalStage: scale.legalStage,
       generatedAt: new Date().toISOString(),
       employeeCount: scale.employees.length,
-      shiftsSummary: shiftsSummary || 'Sem equipe',
+      shiftsSummary: summarizeShifts(scale),
       demandMinutes: calc.totalCycleDemandMins,
       coveredMinutes: calc.totalCycleCoveredMins,
       coveragePercent: calc.coveragePercent,
       totalPayroll: calc.grandTotalPayroll,
       alertsCount: calc.alerts.length,
-      scaleData: JSON.parse(JSON.stringify(scale)) as ScaleRecord,
     };
-
-    const db = await this.getDB();
-    if (db && db.objectStoreNames.contains(STORE_GENERATED)) {
-      const tx = db.transaction(STORE_GENERATED, 'readwrite');
-      await txRequest(tx.objectStore(STORE_GENERATED).put(entry));
-    } else {
-      const fb = readFallbackStore();
-      fb.generatedScales[entry.id] = entry;
-      writeFallbackStore(fb);
-    }
-    return entry;
+    await this.addRecord('generated', summary, scale);
   }
 
-  public async deleteGeneratedScale(generatedId: string): Promise<void> {
-    const db = await this.getDB();
-    if (db && db.objectStoreNames.contains(STORE_GENERATED)) {
-      const tx = db.transaction(STORE_GENERATED, 'readwrite');
-      await txRequest(tx.objectStore(STORE_GENERATED).delete(generatedId));
-    } else {
-      const fb = readFallbackStore();
-      delete fb.generatedScales[generatedId];
-      writeFallbackStore(fb);
-    }
-  }
+  // ---- Backup e cópia dos dados do navegador ----
 
   public async exportBackup(): Promise<DatabaseBackupPayload> {
-    const [scales, auditSnapshots, generatedScales, activeScaleId] =
-      await Promise.all([
-        this.listScales(),
-        this.listAllSnapshots(),
-        this.listGeneratedScales(),
-        this.getActiveScaleId(),
-      ]);
+    const [snapshots, generated] = await Promise.all([
+      this.listAllSnapshots(),
+      this.listGeneratedScales(),
+      this.sync(),
+    ]);
+    const auditSnapshots: AuditSnapshot[] = [];
+    for (const item of snapshots) {
+      const snapshotData = await this.getSnapshotScale(item.id);
+      auditSnapshots.push({ ...item, snapshotData });
+    }
+    const generatedScales: GeneratedScaleEntry[] = [];
+    for (const item of generated) {
+      const scaleData = await this.getGeneratedScale(item.id);
+      generatedScales.push({ ...item, scaleData });
+    }
     return {
       schemaVersion: 2,
       exportedAt: new Date().toISOString(),
-      activeScaleId,
-      scales,
+      activeScaleId: await this.getActiveScaleId(),
+      scales: await this.listScales(),
       auditSnapshots,
       generatedScales,
     };
   }
 
+  /** Restaura um arquivo de backup por cima das escalas de mesmo código. */
   public async importBackup(
     payload: DatabaseBackupPayload
   ): Promise<{ importedScales: number; importedSnapshots: number }> {
     if (!payload || !Array.isArray(payload.scales) || payload.scales.length === 0) {
       throw new Error('Arquivo de backup inválido ou sem escalas registradas.');
     }
-
-    const db = await this.getDB();
-    let importedScales = 0;
-    let importedSnapshots = 0;
-
-    for (const rawScale of payload.scales) {
-      const normalized = normalizeScale(rawScale);
-      if (db) {
-        const tx = db.transaction(STORE_SCALES, 'readwrite');
-        await txRequest(tx.objectStore(STORE_SCALES).put(normalized));
-      } else {
-        const fb = readFallbackStore();
-        fb.scales[normalized.id] = normalized;
-        writeFallbackStore(fb);
-      }
-      importedScales++;
+    for (const raw of payload.scales) {
+      await this.saveScale(normalizeScale(raw));
     }
-
-    if (Array.isArray(payload.auditSnapshots)) {
-      for (const snap of payload.auditSnapshots) {
-        if (!snap?.id || !snap?.scaleId) continue;
-        if (db) {
-          const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
-          await txRequest(tx.objectStore(STORE_SNAPSHOTS).put(snap));
-        } else {
-          const fb = readFallbackStore();
-          fb.auditSnapshots[snap.id] = snap;
-          writeFallbackStore(fb);
-        }
-        importedSnapshots++;
-      }
-    }
-
-    if (Array.isArray(payload.generatedScales)) {
-      for (const gen of payload.generatedScales) {
-        if (!gen?.id || !gen?.scaleData) continue;
-        if (db && db.objectStoreNames.contains(STORE_GENERATED)) {
-          const tx = db.transaction(STORE_GENERATED, 'readwrite');
-          await txRequest(tx.objectStore(STORE_GENERATED).put(gen));
-        } else {
-          const fb = readFallbackStore();
-          fb.generatedScales[gen.id] = gen;
-          writeFallbackStore(fb);
-        }
-      }
-    }
-
+    const importedSnapshots = await this.addRecords(
+      payload.auditSnapshots ?? [],
+      payload.generatedScales ?? []
+    );
     if (payload.activeScaleId) {
       await this.setActiveScaleId(payload.activeScaleId);
     }
+    return { importedScales: payload.scales.length, importedSnapshots };
+  }
 
-    return { importedScales, importedSnapshots };
+  /** Copia as escalas do navegador. As que já estão no banco não são tocadas. */
+  public async importLocalData(
+    { scales, snapshots, generated }: LocalData,
+    onProgress: (done: number) => void
+  ): Promise<void> {
+    const ids = new Set(scales.map((scale) => scale.id));
+    let done = 0;
+    for (const scale of scales) {
+      if (!this.cache.has(scale.id)) await this.saveScale(scale);
+      onProgress(++done);
+    }
+    await this.addRecords(
+      snapshots.filter((item) => ids.has(item?.scaleId)),
+      generated.filter((item) => ids.has(item?.scaleId))
+    );
+  }
+
+  private async addRecords(
+    snapshots: AuditSnapshot[],
+    generated: GeneratedScaleEntry[]
+  ): Promise<number> {
+    let added = 0;
+    for (const item of snapshots) {
+      if (!item?.id || !item.scaleId || !item.snapshotData) continue;
+      const { snapshotData, ...summary } = item;
+      await this.addRecord('snapshot', summary, normalizeScale(snapshotData));
+      added++;
+    }
+    for (const item of generated) {
+      if (!item?.id || !item.scaleId || !item.scaleData) continue;
+      const { scaleData, ...summary } = item;
+      await this.addRecord('generated', summary, normalizeScale(scaleData));
+    }
+    return added;
   }
 }
 

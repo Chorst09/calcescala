@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { AlertTriangle, BookOpen, CheckCircle2, Info } from 'lucide-react';
 import { BatchTeamModal } from './components/BatchTeamModal';
 import { CompanyOverviewView } from './components/CompanyOverviewView';
+import { AuthLayout } from './components/account/AuthLayout';
 import { ConfigSection } from './components/ConfigSection';
 import { CoverageAndFinance } from './components/CoverageAndFinance';
 import { DatabaseManagerView } from './components/DatabaseManagerView';
@@ -20,6 +28,7 @@ import {
 import { ScheduleMatrix } from './components/ScheduleMatrix';
 import { SidebarNav } from './components/SidebarNav';
 import { SimpleWorkspace } from './components/simple/SimpleWorkspace';
+import { primaryButtonClass } from './components/simple/ui';
 import { TeamRosterView } from './components/TeamRosterView';
 import { WorkspaceToolbar } from './components/WorkspaceToolbar';
 import {
@@ -36,16 +45,23 @@ import {
   createEmptyWeek,
   getPresetOperation,
 } from './constants/wfmRules';
-import { type DatabaseBackupPayload, wfmDb } from './db/wfmDatabase';
+import { ApiError } from './api/client';
+import { ConflictDialog, RequestErrorAlert } from './components/SyncDialogs';
+import {
+  type ConflictChoice,
+  type DatabaseBackupPayload,
+  type ScaleConflict,
+  keepViewState,
+  wfmDb,
+} from './db/wfmDatabase';
+import type { AuditSnapshotSummary, GeneratedScaleSummary } from './types/api';
 import type {
   ActivityType,
-  AuditSnapshot,
   BenefitsConfig,
   ContractType,
   DayKey,
   Employee,
   EmployeeAbsence,
-  GeneratedScaleEntry,
   HolidayItem,
   LegalStageId,
   OperationDay,
@@ -84,6 +100,8 @@ import {
 type ViewMode = 'simple' | 'advanced';
 
 const VIEW_MODE_KEY = 'calcescala_view_mode';
+const SYNC_INTERVAL_MS = 10_000;
+const SAVE_RETRY_MS = 5_000;
 
 function readViewMode(): ViewMode {
   try {
@@ -101,19 +119,34 @@ interface ToastState {
   visible: boolean;
 }
 
-export default function App() {
+interface PendingConflict {
+  conflict: ScaleConflict;
+  resolve: (choice: ConflictChoice) => void;
+}
+
+interface AppProps {
+  /** Nome de quem entrou, contas de acesso, trocar senha e sair. */
+  accountMenu: ReactNode;
+}
+
+export default function App({ accountMenu }: AppProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [scales, setScales] = useState<ScaleRecord[]>([]);
   const [activeScale, setActiveScale] = useState<ScaleRecord | null>(null);
-  const [snapshots, setSnapshots] = useState<AuditSnapshot[]>([]);
-  const [generatedScales, setGeneratedScales] = useState<GeneratedScaleEntry[]>([]);
+  const [snapshots, setSnapshots] = useState<AuditSnapshotSummary[]>([]);
+  const [generatedScales, setGeneratedScales] = useState<GeneratedScaleSummary[]>([]);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('home');
-  const [isIndexedDbActive, setIsIndexedDbActive] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>(readViewMode);
   const [saveFailed, setSaveFailed] = useState(false);
   const activeScaleRef = useRef(activeScale);
   activeScaleRef.current = activeScale;
+  const dirtyRef = useRef(false);
+  dirtyRef.current = hasUnsavedChanges;
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [saveAttempt, setSaveAttempt] = useState(0);
+  const [requestError, setRequestError] = useState('');
+  const [conflicts, setConflicts] = useState<PendingConflict[]>([]);
 
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [registerCompanyModalOpen, setRegisterCompanyModalOpen] =
@@ -150,35 +183,94 @@ export default function App() {
     document.documentElement.classList.toggle('dark', isDark);
   }, [activeScale?.darkMode]);
 
-  // Boot Database
-  useEffect(() => {
-    let mounted = true;
-    async function boot() {
-      try {
-        const res = await wfmDb.initializeAndLoad();
-        if (!mounted) return;
-        setIsIndexedDbActive(wfmDb.isIndexedDBActive());
-        setScales(res.scales);
-        const current =
-          res.scales.find((s) => s.id === res.activeScaleId) || res.scales[0];
-        setActiveScale(current);
-        setSnapshots(res.snapshots);
-        setGeneratedScales(res.generatedScales);
-        setHasUnsavedChanges(false);
-      } catch {
-        if (!mounted) return;
-        const fallback = generateScale(createDefaultScaleRecord());
-        setScales([fallback]);
-        setActiveScale(fallback);
-      } finally {
-        if (mounted) setIsLoading(false);
-      }
+  const loadAll = useCallback(async () => {
+    setLoadFailed(false);
+    try {
+      const res = await wfmDb.initializeAndLoad();
+      setScales(res.scales);
+      setActiveScale(
+        res.scales.find((s) => s.id === res.activeScaleId) || res.scales[0]
+      );
+      setSnapshots(res.snapshots);
+      setGeneratedScales(res.generatedScales);
+      setHasUnsavedChanges(false);
+      setIsLoading(false);
+    } catch {
+      setLoadFailed(true);
     }
-    boot();
-    return () => {
-      mounted = false;
-    };
   }, []);
+
+  useEffect(() => {
+    wfmDb.setHooks({
+      isDirty: (id) => dirtyRef.current && activeScaleRef.current?.id === id,
+      resolveConflict: (conflict) =>
+        new Promise((resolve) => {
+          setConflicts((prev) => [...prev, { conflict, resolve }]);
+        }),
+    });
+    void loadAll();
+  }, [loadAll]);
+
+  const answerConflict = (choice: ConflictChoice) => {
+    conflicts[0].resolve(choice);
+    setConflicts((prev) => prev.slice(1));
+  };
+
+  // Pedidos ao servidor que falham fora da gravação automática.
+  useEffect(() => {
+    const onRejection = (event: PromiseRejectionEvent) => {
+      if (!(event.reason instanceof ApiError)) return;
+      event.preventDefault();
+      // No 401 a tela de login já aparece por cima.
+      if (event.reason.status !== 401) setRequestError(event.reason.message);
+    };
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => window.removeEventListener('unhandledrejection', onRejection);
+  }, []);
+
+  /** Mostra o que outras pessoas gravaram, sem tocar no que está sendo editado. */
+  const pullChanges = useCallback(async () => {
+    if (!(await wfmDb.sync())) return;
+    await wfmDb.ensureNotEmpty();
+    const list = await wfmDb.listScales();
+    setScales(list);
+    const current = activeScaleRef.current;
+    if (!current || dirtyRef.current) return;
+    const remote = wfmDb.getScale(current.id);
+    if (remote) {
+      setActiveScale(keepViewState(remote, current));
+      return;
+    }
+    await wfmDb.setActiveScaleId(list[0].id);
+    setActiveScale(list[0]);
+    setRequestError(
+      `A escala "${current.scaleName}" foi excluída por outra pessoa. Abrimos a escala "${list[0].scaleName}".`
+    );
+  }, []);
+
+  useEffect(() => {
+    if (isLoading) return;
+    const pull = () => {
+      // Uma falha aqui não perde nada: a próxima tentativa vem em segundos.
+      if (!document.hidden) pullChanges().catch(() => {});
+    };
+    const timer = window.setInterval(pull, SYNC_INTERVAL_MS);
+    document.addEventListener('visibilitychange', pull);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', pull);
+    };
+  }, [isLoading, pullChanges]);
+
+  // Snapshots e escalas geradas por outras pessoas aparecem ao abrir a tela.
+  useEffect(() => {
+    if (isLoading) return;
+    if (activeTab === 'generated') {
+      void wfmDb.listGeneratedScales().then(setGeneratedScales);
+    } else if (activeTab === 'database') {
+      void wfmDb.listAllSnapshots().then(setSnapshots);
+    }
+  }, [isLoading, activeTab]);
 
   const calc = useMemo(() => {
     if (!activeScale) return null;
@@ -198,6 +290,7 @@ export default function App() {
         return next;
       });
       if (markUnsaved) {
+        dirtyRef.current = true;
         setHasUnsavedChanges(true);
       }
       return nextRef;
@@ -218,15 +311,31 @@ export default function App() {
   // No modo simples não há botão "Salvar": cada alteração é gravada na hora.
   useEffect(() => {
     if (viewMode !== 'simple' || !activeScale || !hasUnsavedChanges) return;
+    let retry: number | undefined;
     wfmDb
-      .saveScale(activeScale)
-      .then((saved) => {
-        setScales((prev) => prev.map((s) => (s.id === saved.id ? saved : s)));
-        if (activeScaleRef.current === activeScale) setHasUnsavedChanges(false);
+      .saveScaleWithOutcome(activeScale)
+      .then(async ({ scale: saved, replaced }) => {
         setSaveFailed(false);
+        setScales(await wfmDb.listScales());
+        if (replaced) {
+          await wfmDb.setActiveScaleId(saved.id);
+          setActiveScale(saved);
+          setHasUnsavedChanges(false);
+        } else if (activeScaleRef.current === activeScale) {
+          setHasUnsavedChanges(false);
+        }
       })
-      .catch(() => setSaveFailed(true));
-  }, [viewMode, activeScale, hasUnsavedChanges]);
+      .catch(() => {
+        // Uma alteração mais nova já tem a sua própria gravação.
+        if (activeScaleRef.current !== activeScale) return;
+        setSaveFailed(true);
+        retry = window.setTimeout(
+          () => setSaveAttempt((n) => n + 1),
+          SAVE_RETRY_MS
+        );
+      });
+    return () => window.clearTimeout(retry);
+  }, [viewMode, activeScale, hasUnsavedChanges, saveAttempt]);
 
   // Avisa antes de fechar ou recarregar com alterações que ainda não foram gravadas.
   useEffect(() => {
@@ -235,6 +344,16 @@ export default function App() {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [hasUnsavedChanges]);
+
+  /**
+   * No modo simples, sair de uma escala antes de gravar perderia a alteração.
+   * Se a gravação falhar, a troca não acontece e o erro aparece na tela.
+   */
+  const flushSimpleEdits = useCallback(async () => {
+    if (viewMode === 'simple' && activeScale && hasUnsavedChanges) {
+      await wfmDb.saveScale(activeScale);
+    }
+  }, [viewMode, activeScale, hasUnsavedChanges]);
 
   /** Grava a escala, torna-a a ativa e atualiza a lista. */
   const activateScale = useCallback(async (scale: ScaleRecord) => {
@@ -248,10 +367,11 @@ export default function App() {
   const handleOpenMonth = useCallback(
     async (year: number, month: number) => {
       if (!activeScale) return;
+      await flushSimpleEdits();
       const next = openMonth(activeScale, scales, year, month);
       if (next !== activeScale) await activateScale(next);
     },
-    [activeScale, scales, activateScale]
+    [activeScale, scales, activateScale, flushSimpleEdits]
   );
 
   const handleCreateBlankScale = useCallback(
@@ -260,6 +380,7 @@ export default function App() {
       scaleName: string;
       scaleUnit: string;
     }) => {
+      await flushSimpleEdits();
       await activateScale(
         createBlankScale({
           ...fields,
@@ -268,7 +389,7 @@ export default function App() {
         })
       );
     },
-    [activeScale, activateScale]
+    [activeScale, activateScale, flushSimpleEdits]
   );
 
   /** Férias podem atravessar o mês: a mudança vale para todos os meses da escala. */
@@ -310,7 +431,7 @@ export default function App() {
     if (!activeScale || !calc) return;
     const saved = await wfmDb.saveScale(activeScale);
     await wfmDb.setActiveScaleId(saved.id);
-    const snap = await wfmDb.createAuditSnapshot(saved, calc);
+    const snap = await wfmDb.createAuditSnapshot(saved);
     const [updatedScales, updatedSnaps] = await Promise.all([
       wfmDb.listScales(),
       wfmDb.listAllSnapshots(),
@@ -328,14 +449,15 @@ export default function App() {
   const handleSwitchScale = useCallback(
     async (scaleId: string) => {
       if (activeScale && scaleId === activeScale.id) return;
-      const target = scales.find((s) => s.id === scaleId);
+      await flushSimpleEdits();
+      const target = wfmDb.getScale(scaleId);
       if (!target) return;
       await wfmDb.setActiveScaleId(target.id);
       setActiveScale(JSON.parse(JSON.stringify(target)) as ScaleRecord);
       setHasUnsavedChanges(false);
       showToast(`Escala "${target.scaleName}" carregada.`, 'info');
     },
-    [activeScale, scales, showToast]
+    [activeScale, flushSimpleEdits, showToast]
   );
 
   const handleGenerateCycle = useCallback(
@@ -352,11 +474,10 @@ export default function App() {
       const model =
         SCALE_MODELS[activeScale.scaleModel] || SCALE_MODELS['5x2'];
       const nextScale = generateScale(activeScale);
-      const nextCalc = calculateScaleMetrics(nextScale);
 
       const saved = await wfmDb.saveScale(nextScale);
       await wfmDb.setActiveScaleId(saved.id);
-      await wfmDb.saveGeneratedScale(saved, nextCalc);
+      await wfmDb.saveGeneratedScale(saved);
 
       const [updatedScales, updatedGenerated] = await Promise.all([
         wfmDb.listScales(),
@@ -423,10 +544,9 @@ export default function App() {
         return;
       }
       const nextScale = generateScale(target);
-      const nextCalc = calculateScaleMetrics(nextScale);
       const saved = await wfmDb.saveScale(nextScale);
       await wfmDb.setActiveScaleId(saved.id);
-      await wfmDb.saveGeneratedScale(saved, nextCalc);
+      await wfmDb.saveGeneratedScale(saved);
       const [updatedScales, updatedGenerated] = await Promise.all([
         wfmDb.listScales(),
         wfmDb.listGeneratedScales(),
@@ -727,11 +847,10 @@ export default function App() {
 
       const draftScale: ScaleRecord = { ...activeScale, employees: baseList };
       const generatedScale = generateScale(draftScale);
-      const nextCalc = calculateScaleMetrics(generatedScale);
 
       const saved = await wfmDb.saveScale(generatedScale);
       await wfmDb.setActiveScaleId(saved.id);
-      await wfmDb.saveGeneratedScale(saved, nextCalc);
+      await wfmDb.saveGeneratedScale(saved);
 
       const [updatedScales, updatedGenerated] = await Promise.all([
         wfmDb.listScales(),
@@ -1381,9 +1500,9 @@ export default function App() {
   }, [deleteTargetId, scales, activeScale, showToast]);
 
   const handleRestoreSnapshot = useCallback(
-    async (snap: AuditSnapshot) => {
+    async (snap: AuditSnapshotSummary) => {
       const restored: ScaleRecord = {
-        ...(JSON.parse(JSON.stringify(snap.snapshotData)) as ScaleRecord),
+        ...(await wfmDb.getSnapshotScale(snap.id)),
         updatedAt: new Date().toISOString(),
       };
       const saved = await wfmDb.saveScale(restored);
@@ -1430,14 +1549,7 @@ export default function App() {
         const parsed = JSON.parse(text) as DatabaseBackupPayload;
         const { importedScales, importedSnapshots } =
           await wfmDb.importBackup(parsed);
-        const res = await wfmDb.initializeAndLoad();
-        setScales(res.scales);
-        const current =
-          res.scales.find((s) => s.id === res.activeScaleId) || res.scales[0];
-        setActiveScale(current);
-        setSnapshots(res.snapshots);
-        setGeneratedScales(res.generatedScales);
-        setHasUnsavedChanges(false);
+        await loadAll();
         showToast(
           `Backup restaurado: ${importedScales} escala(s) e ${importedSnapshots} snapshot(s).`,
           'success'
@@ -1451,13 +1563,13 @@ export default function App() {
         );
       }
     },
-    [showToast]
+    [loadAll, showToast]
   );
 
   const handleOpenGeneratedEntry = useCallback(
-    async (entry: GeneratedScaleEntry) => {
+    async (entry: GeneratedScaleSummary) => {
       const restored: ScaleRecord = {
-        ...(JSON.parse(JSON.stringify(entry.scaleData)) as ScaleRecord),
+        ...(await wfmDb.getGeneratedScale(entry.id)),
         updatedAt: new Date().toISOString(),
       };
       const saved = await wfmDb.saveScale(restored);
@@ -1476,9 +1588,9 @@ export default function App() {
   );
 
   const handleDuplicateGeneratedEntry = useCallback(
-    async (entry: GeneratedScaleEntry) => {
+    async (entry: GeneratedScaleSummary) => {
       const copy: ScaleRecord = {
-        ...(JSON.parse(JSON.stringify(entry.scaleData)) as ScaleRecord),
+        ...(await wfmDb.getGeneratedScale(entry.id)),
         id: `scale_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         seriesId: undefined,
         scaleName: `${entry.scaleName} (Gerada)`,
@@ -1577,16 +1689,13 @@ export default function App() {
     }
   }, [activeScale, calc, showToast]);
 
-  const handleToggleDarkMode = useCallback(async () => {
+  const handleToggleDarkMode = useCallback(() => {
     if (!activeScale) return;
-    const nextDark = !activeScale.darkMode;
-    const updated: ScaleRecord = { ...activeScale, darkMode: nextDark };
-    setActiveScale(updated);
-    await wfmDb.saveScale(updated);
-    setScales((prev) =>
-      prev.map((s) => (s.id === updated.id ? updated : s))
-    );
-  }, [activeScale]);
+    const darkMode = !activeScale.darkMode;
+    wfmDb.setDarkMode(darkMode);
+    updateActiveScale((prev) => ({ ...prev, darkMode }), false);
+    setScales((prev) => prev.map((s) => ({ ...s, darkMode })));
+  }, [activeScale, updateActiveScale]);
 
   const deleteTargetScale = useMemo(
     () => scales.find((s) => s.id === deleteTargetId) || null,
@@ -1601,6 +1710,38 @@ export default function App() {
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   }, [scales]);
+
+  if (loadFailed) {
+    return (
+      <AuthLayout title="Não foi possível carregar as escalas">
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          O servidor não respondeu. Nenhum dado foi perdido.
+        </p>
+        <button
+          type="button"
+          onClick={() => void loadAll()}
+          className={primaryButtonClass}
+        >
+          Tentar de novo
+        </button>
+      </AuthLayout>
+    );
+  }
+
+  const syncDialogs = (
+    <>
+      <RequestErrorAlert
+        message={requestError}
+        onClose={() => setRequestError('')}
+      />
+      {conflicts.length > 0 && (
+        <ConflictDialog
+          conflict={conflicts[0].conflict}
+          onAnswer={answerConflict}
+        />
+      )}
+    </>
+  );
 
   if (isLoading || !activeScale || !calc) {
     return (
@@ -1617,35 +1758,40 @@ export default function App() {
 
   if (viewMode === 'simple') {
     return (
-      <SimpleWorkspace
-        scale={activeScale}
-        scales={scales}
-        calc={calc}
-        saveState={
-          saveFailed ? 'failed' : hasUnsavedChanges ? 'saving' : 'saved'
-        }
-        onUpdateScale={updateActiveScale}
-        onSwitchScale={handleSwitchScale}
-        onOpenMonth={handleOpenMonth}
-        onCreateScale={handleCreateBlankScale}
-        onAddAbsence={(absence) =>
-          updateAbsencesInSeries((s) => addAbsence(s, absence))
-        }
-        onRemoveAbsence={(absenceId) =>
-          updateAbsencesInSeries((s) => removeAbsence(s, absenceId))
-        }
-        onGenerate={() => handleGenerateCycle(false)}
-        onToggleDarkMode={handleToggleDarkMode}
-        onOpenAdvanced={() => {
-          setActiveTab('home');
-          changeViewMode('advanced');
-        }}
-      />
+      <>
+        {syncDialogs}
+        <SimpleWorkspace
+          accountMenu={accountMenu}
+          scale={activeScale}
+          scales={scales}
+          calc={calc}
+          saveState={
+            saveFailed ? 'failed' : hasUnsavedChanges ? 'saving' : 'saved'
+          }
+          onUpdateScale={updateActiveScale}
+          onSwitchScale={handleSwitchScale}
+          onOpenMonth={handleOpenMonth}
+          onCreateScale={handleCreateBlankScale}
+          onAddAbsence={(absence) =>
+            updateAbsencesInSeries((s) => addAbsence(s, absence))
+          }
+          onRemoveAbsence={(absenceId) =>
+            updateAbsencesInSeries((s) => removeAbsence(s, absenceId))
+          }
+          onGenerate={() => handleGenerateCycle(false)}
+          onToggleDarkMode={handleToggleDarkMode}
+          onOpenAdvanced={() => {
+            setActiveTab('home');
+            changeViewMode('advanced');
+          }}
+        />
+      </>
     );
   }
 
   return (
     <div className="min-h-screen flex wfm-app-canvas text-slate-900 dark:text-slate-100 transition-colors">
+      {syncDialogs}
       {/* Toast Notification */}
       <div
         role="status"
@@ -1682,6 +1828,7 @@ export default function App() {
 
       <div className="flex-1 min-w-0 flex flex-col">
         <WorkspaceToolbar
+          accountMenu={accountMenu}
           scales={scales}
           activeScale={activeScale}
           hasUnsavedChanges={hasUnsavedChanges}
@@ -1890,10 +2037,14 @@ export default function App() {
             onOpenEntry={handleOpenGeneratedEntry}
             onDuplicateEntry={handleDuplicateGeneratedEntry}
             onExportCsvEntry={(entry) =>
-              handleExportCsvForScale(entry.scaleData)
+              void wfmDb
+                .getGeneratedScale(entry.id)
+                .then(handleExportCsvForScale)
             }
             onExportPdfEntry={(entry) =>
-              handleExportPdfForScale(entry.scaleData, entry.generatedAt)
+              void wfmDb
+                .getGeneratedScale(entry.id)
+                .then((sc) => handleExportPdfForScale(sc, entry.generatedAt))
             }
             onDeleteEntry={handleDeleteGeneratedEntry}
             onGenerateCurrent={() => handleGenerateCycle(true, false)}
@@ -1937,7 +2088,6 @@ export default function App() {
             scales={scales}
             activeScaleId={activeScale.id}
             snapshots={snapshots}
-            isIndexedDbActive={isIndexedDbActive}
             onSwitchScale={(id) => {
               handleSwitchScale(id);
               setActiveTab('overview');

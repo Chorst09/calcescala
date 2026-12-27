@@ -8,8 +8,8 @@ import {
   PlusCircle,
   Users,
 } from 'lucide-react';
+import type { GeneratedScaleSummary } from '../types/api';
 import type {
-  GeneratedScaleEntry,
   ScaleRecord,
   WorkspaceTab,
 } from '../types/wfm';
@@ -19,7 +19,7 @@ interface HomeViewProps {
   scales: ScaleRecord[];
   activeScale: ScaleRecord;
   generatedCount: number;
-  recentGenerated: GeneratedScaleEntry[];
+  recentGenerated: GeneratedScaleSummary[];
   onNavigate: (tab: WorkspaceTab) => void;
   onOpenRegisterCompany: () => void;
   onOpenNewScale: () => void;

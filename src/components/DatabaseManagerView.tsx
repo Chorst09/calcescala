@@ -12,19 +12,19 @@ import {
   Upload,
 } from 'lucide-react';
 import { LEGAL_STAGES, SCALE_MODELS } from '../constants/wfmRules';
-import type { AuditSnapshot, ScaleModelId, ScaleRecord } from '../types/wfm';
+import type { ScaleModelId, ScaleRecord } from '../types/wfm';
+import type { AuditSnapshotSummary } from '../types/api';
 import { formatCurrency, formatDuration } from '../utils/wfmEngine';
 
 interface DatabaseManagerViewProps {
   scales: ScaleRecord[];
   activeScaleId: string;
-  snapshots: AuditSnapshot[];
-  isIndexedDbActive: boolean;
+  snapshots: AuditSnapshotSummary[];
   onSwitchScale: (scaleId: string) => void;
   onDuplicateScale: (scaleId: string) => void;
   onDeleteScale: (scaleId: string) => void;
   onCreateSnapshot: () => void;
-  onRestoreSnapshot: (snapshot: AuditSnapshot) => void;
+  onRestoreSnapshot: (snapshot: AuditSnapshotSummary) => void;
   onDeleteSnapshot: (snapshotId: string) => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
@@ -34,7 +34,6 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
   scales,
   activeScaleId,
   snapshots,
-  isIndexedDbActive,
   onSwitchScale,
   onDuplicateScale,
   onDeleteScale,
@@ -68,12 +67,7 @@ export const DatabaseManagerView: React.FC<DatabaseManagerViewProps> = ({
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <Database className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            <span>
-              Motor de Persistência:{' '}
-              {isIndexedDbActive
-                ? 'IndexedDB (WFMProDatabase)'
-                : 'Armazenamento Local Estruturado'}
-            </span>
+            <span>Banco central, compartilhado por toda a equipe</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">
               {scales.length} escala(s) · {snapshots.length} snapshot(s)

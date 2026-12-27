@@ -10,15 +10,16 @@ import {
   Trash2,
 } from 'lucide-react';
 import { LEGAL_STAGES, SCALE_MODELS } from '../constants/wfmRules';
-import type { GeneratedScaleEntry, ScaleModelId } from '../types/wfm';
+import type { GeneratedScaleSummary } from '../types/api';
+import type { ScaleModelId } from '../types/wfm';
 import { formatCurrency, formatDuration } from '../utils/wfmEngine';
 
 interface GeneratedScalesViewProps {
-  entries: GeneratedScaleEntry[];
-  onOpenEntry: (entry: GeneratedScaleEntry) => void;
-  onDuplicateEntry: (entry: GeneratedScaleEntry) => void;
-  onExportCsvEntry: (entry: GeneratedScaleEntry) => void;
-  onExportPdfEntry: (entry: GeneratedScaleEntry) => void;
+  entries: GeneratedScaleSummary[];
+  onOpenEntry: (entry: GeneratedScaleSummary) => void;
+  onDuplicateEntry: (entry: GeneratedScaleSummary) => void;
+  onExportCsvEntry: (entry: GeneratedScaleSummary) => void;
+  onExportPdfEntry: (entry: GeneratedScaleSummary) => void;
   onDeleteEntry: (entryId: string) => void;
   onGenerateCurrent: () => void;
 }
@@ -55,7 +56,7 @@ export const GeneratedScalesView: React.FC<GeneratedScalesViewProps> = ({
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <CalendarCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-            <span>Histórico Persistido no Banco (IndexedDB)</span>
+            <span>Histórico no banco central, compartilhado pela equipe</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">
               {entries.length} escala(s) gerada(s)
