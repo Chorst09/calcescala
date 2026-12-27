@@ -86,7 +86,7 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
           >
             {scales.map((sc) => (
               <option key={sc.id} value={sc.id}>
-                {(sc.companyName || sc.scaleUnit || 'Empresa')} — {sc.scaleName} [{sc.scaleModel}] ({sc.employees.length} colab.)
+                {(sc.companyName || sc.scaleUnit || 'Empresa')} — {sc.scaleName} · {String(sc.calendarMonth ?? 12).padStart(2, '0')}/{sc.calendarYear ?? 2026} [{sc.scaleModel}] ({sc.employees.length} colab.)
               </option>
             ))}
           </select>

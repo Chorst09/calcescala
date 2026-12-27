@@ -159,6 +159,10 @@ export interface ScaleRecord {
   shiftSwaps?: ShiftSwapRecord[];
   operation: OperationDay[];
   employees: Employee[];
+  /** Liga os meses de uma mesma escala. Ausente: a escala é a primeira da série. */
+  seriesId?: string;
+  /** Dados e grade da última geração, para detectar mudanças e ajustes manuais. */
+  generation?: { inputs: string; grid: Record<string, string> };
 }
 
 export interface AuditSnapshot {
