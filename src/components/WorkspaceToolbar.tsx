@@ -17,6 +17,7 @@ import {
 import type { ScaleRecord } from '../types/wfm';
 
 interface WorkspaceToolbarProps {
+  accountMenu: React.ReactNode;
   scales: ScaleRecord[];
   activeScale: ScaleRecord;
   hasUnsavedChanges: boolean;
@@ -35,6 +36,7 @@ interface WorkspaceToolbarProps {
 }
 
 export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
+  accountMenu,
   scales,
   activeScale,
   hasUnsavedChanges,
@@ -211,6 +213,8 @@ export const WorkspaceToolbar: React.FC<WorkspaceToolbarProps> = ({
             )}
             <span>{activeScale.darkMode ? 'Claro' : 'Escuro'}</span>
           </button>
+
+          {accountMenu}
         </div>
       </div>
     </header>

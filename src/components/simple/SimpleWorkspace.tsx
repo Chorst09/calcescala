@@ -29,6 +29,7 @@ import {
 } from './ui';
 
 interface SimpleWorkspaceProps {
+  accountMenu: React.ReactNode;
   scale: ScaleRecord;
   scales: ScaleRecord[];
   calc: ScaleCalculationResult;
@@ -56,7 +57,7 @@ const STEPS = [
 ];
 
 const SAVE_LABELS = {
-  saved: 'Salvo neste navegador',
+  saved: 'Salvo',
   saving: 'Salvando…',
   failed: 'Não foi possível salvar',
 };
@@ -79,6 +80,7 @@ function listSeries(scales: ScaleRecord[], active: ScaleRecord): ScaleRecord[] {
 }
 
 export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
+  accountMenu,
   scale,
   scales,
   calc,
@@ -186,6 +188,7 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
               <Settings2 className="w-4 h-4" />
               Avançado
             </button>
+            {accountMenu}
           </div>
         </div>
       </header>
@@ -226,9 +229,9 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
 
         {saveState === 'failed' && (
           <Notice tone="error">
-            As últimas alterações não foram gravadas. Não feche esta página:
-            libere espaço no navegador e altere qualquer campo para tentar de
-            novo.
+            As últimas alterações ainda não foram gravadas. Não feche esta
+            página: o sistema tenta de novo a cada 5 segundos. Se continuar,
+            confira a internet.
           </Notice>
         )}
 

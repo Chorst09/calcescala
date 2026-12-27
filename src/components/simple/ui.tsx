@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 
 export const inputClass =
   'max-w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50';
@@ -63,23 +64,27 @@ export const Notice: React.FC<{
 export const Dialog: React.FC<{
   title: string;
   onClose: () => void;
+  wide?: boolean;
   children: React.ReactNode;
-}> = ({ title, onClose, children }) => (
-  <div
-    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 no-print"
-    onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-    onKeyDown={(e) => e.key === 'Escape' && onClose()}
-  >
+}> = ({ title, onClose, wide = false, children }) =>
+  // No <body>, para o cabeçalho fixo não limitar a área da janela.
+  createPortal(
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
-      className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 no-print"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onKeyDown={(e) => e.key === 'Escape' && onClose()}
     >
-      <h3 className="text-base font-bold text-slate-900 dark:text-white">
-        {title}
-      </h3>
-      {children}
-    </div>
-  </div>
-);
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={`w-full ${wide ? 'max-w-3xl' : 'max-w-md'} max-h-full overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 p-5 shadow-2xl space-y-4`}
+      >
+        <h3 className="text-base font-bold text-slate-900 dark:text-white">
+          {title}
+        </h3>
+        {children}
+      </div>
+    </div>,
+    document.body
+  );
