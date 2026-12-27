@@ -63,11 +63,11 @@ import {
   buildCsvExport,
   calculateScaleMetrics,
   formatCurrency,
-  generateFullCycleEmployees,
   getConfiguredBreakMinutes,
   minutesToTime,
   timeToMinutes,
 } from './utils/wfmEngine';
+import { generateFullCycleEmployees } from './utils/scheduleGenerator';
 import {
   exportIndividualEmployeePdf,
   exportScaleToPdf,
@@ -1008,7 +1008,7 @@ export default function App() {
         ...prev,
         absences: [...(prev.absences ?? []), absence],
       }));
-      showToast('Férias / Ausência lançada na escala!', 'success');
+      showToast('Ausência lançada! Gere a escala novamente para redistribuir a equipe.', 'success');
     },
     [updateActiveScale, showToast]
   );

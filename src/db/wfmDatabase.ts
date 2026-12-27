@@ -12,7 +12,7 @@ import type {
   ScaleRecord,
 } from '../types/wfm';
 import { getDaysInMonth } from '../constants/brazilHolidays';
-import { generateFullCycleEmployees } from '../utils/wfmEngine';
+import { generateFullCycleEmployees } from '../utils/scheduleGenerator';
 
 const DB_NAME = 'WFMProDatabase';
 const DB_VERSION = 2;

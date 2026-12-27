@@ -215,6 +215,7 @@ export interface EmployeeAuditRow {
   minMonthlyRestRequired: number;
   monthlyRestOk: boolean;
   weekOk: boolean;
+  weekHoursOk: boolean;
   absentDaysInMonth: number;
   workedDaysInMonth: number;
   holidaysWorked: number;

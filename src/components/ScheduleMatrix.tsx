@@ -599,7 +599,7 @@ export const ScheduleMatrix: React.FC<ScheduleMatrixProps> = ({
                   <td className="py-2.5 px-4 text-right align-top tabular-nums">
                     <div
                       className={`font-extrabold font-mono text-xs sm:text-sm ${
-                        rowAudit && rowAudit.activeWeekMins > stage.weeklyLimitMinutes
+                        rowAudit && !rowAudit.weekHoursOk
                           ? 'text-amber-700 dark:text-amber-400'
                           : 'text-slate-900 dark:text-white'
                       }`}
