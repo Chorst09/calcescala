@@ -9,13 +9,13 @@ import { buildMonthGrid } from '../src/utils/monthGrid';
 import { buildMonthlyPdf } from '../src/utils/monthlyPdf';
 import {
   addAbsence,
-  createBlankScale,
   generateScale,
   getGenerationStatus,
   getScaleSlots,
   getSeriesId,
   hasManualEdits,
   hasShifts,
+  listSeries,
   openMonth,
   setDayCell,
 } from '../src/utils/scaleWorkflow';
@@ -119,18 +119,12 @@ test('a partir de dezembro de 2027 usa o limite de 40 horas', () => {
   assert.ok(jan.holidays?.some((h) => h.date === '2028-01-01'));
 });
 
-test('escala nova começa vazia e no mês seguinte', () => {
-  const scale = createBlankScale({
-    companyName: 'Empresa',
-    scaleName: 'Atendimento',
-    scaleUnit: '',
-    darkMode: false,
-    defaultSalary: 2200,
-    today: new Date(2026, 11, 27),
-  });
-  assert.equal(scale.employees.length, 0);
-  assert.equal(scale.calendarYear, 2027);
-  assert.equal(scale.calendarMonth, 1);
+test('meses da mesma escala contam como uma só', () => {
+  const jan = january(4);
+  const feb = openMonth(jan, [], 2027, 2);
+  const other = { ...january(3), id: 'outra', seriesId: undefined };
+  assert.deepEqual(listSeries([jan, feb, other], jan), [jan, other]);
+  assert.deepEqual(listSeries([jan, feb, other], other), [feb, other]);
 });
 
 test('PDF do mês não mostra salários', () => {

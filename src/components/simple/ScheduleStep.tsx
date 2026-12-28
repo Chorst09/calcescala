@@ -146,7 +146,7 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
               }
               className="font-semibold underline cursor-pointer"
             >
-              {scale.employees.length === 0 ? 'Abrir Equipe' : 'Abrir Horários'}
+              {scale.employees.length === 0 ? 'Trocar os nomes' : 'Abrir Horários'}
             </button>
           </Notice>
         )}
@@ -220,7 +220,7 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
               onClick={() => onSelectTab('people')}
               className="font-semibold underline cursor-pointer"
             >
-              Abrir Equipe
+              Trocar os nomes
             </button>
           </Notice>
         )}
