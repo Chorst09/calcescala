@@ -9,12 +9,12 @@ import {
   createDefaultScaleRecord,
   createEmptyMonthExtraDays,
   createEmptyWeek,
+  getLegalStageForMonth,
 } from '../constants/wfmRules';
 import type {
   DiagnosticAlert,
   Employee,
   EmployeeAbsence,
-  LegalStageId,
   ScaleRecord,
   ShiftCell,
 } from '../types/wfm';
@@ -228,15 +228,6 @@ export function clearGrid(employees: Employee[]): Employee[] {
 /** Os meses da mesma escala são registros separados, ligados por este id. */
 export function getSeriesId(scale: ScaleRecord): string {
   return scale.seriesId ?? scale.id;
-}
-
-/** A regra de 40h vale a partir de 16/12/2027; o mês da virada já usa a mais restrita. */
-export function getLegalStageForMonth(
-  current: LegalStageId,
-  year: number,
-  month: number
-): LegalStageId {
-  return year * 12 + month >= 2027 * 12 + 12 ? 'stage2' : current;
 }
 
 function moveToMonth(

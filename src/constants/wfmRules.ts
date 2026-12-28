@@ -430,10 +430,22 @@ export function getPresetOperation(
   }
 }
 
+/** A regra de 40h vale a partir de 16/12/2027; o mês da virada já usa a mais restrita. */
+export function getLegalStageForMonth(
+  current: LegalStageId,
+  year: number,
+  month: number
+): LegalStageId {
+  return year * 12 + month >= 2027 * 12 + 12 ? 'stage2' : current;
+}
+
+/** Sem mês informado, a escala nasce no mês atual. */
 export function createDefaultScaleRecord(overrides?: Partial<ScaleRecord>): ScaleRecord {
-  const now = new Date().toISOString();
-  const calYear = overrides?.calendarYear ?? 2026;
-  const calMonth = overrides?.calendarMonth ?? 12;
+  const today = new Date();
+  const now = today.toISOString();
+  const calYear = overrides?.calendarYear ?? today.getFullYear();
+  const calMonth = overrides?.calendarMonth ?? today.getMonth() + 1;
+  const legalStage = overrides?.legalStage ?? 'stage1_standard';
   const baseSalary = overrides?.defaultSalary ?? 2200;
   const count = overrides?.employees?.length ?? 4;
   const employees =
@@ -455,7 +467,10 @@ export function createDefaultScaleRecord(overrides?: Partial<ScaleRecord>): Scal
     activeWeek: overrides?.activeWeek ?? 0,
     chartDayIdx: overrides?.chartDayIdx ?? 0,
     scaleModel: overrides?.scaleModel ?? '5x2',
-    legalStage: overrides?.legalStage ?? 'stage1_standard',
+    legalStage:
+      overrides?.calendarMonth === undefined
+        ? getLegalStageForMonth(legalStage, calYear, calMonth)
+        : legalStage,
     activityType: overrides?.activityType ?? 'commerce',
     breakMinutes: overrides?.breakMinutes ?? 'auto',
     defaultSalary: baseSalary,
