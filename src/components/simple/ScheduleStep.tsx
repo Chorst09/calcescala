@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FileDown, Printer, Sparkles } from 'lucide-react';
+import { FileDown, FileSpreadsheet, Printer, Sparkles, Users } from 'lucide-react';
 import type { CalendarSlot } from '../../constants/brazilHolidays';
 import { DAYS } from '../../constants/wfmRules';
 import type {
@@ -7,6 +7,7 @@ import type {
   ScaleCalculationResult,
   ScaleRecord,
   ShiftCell,
+  WorkspaceTab,
 } from '../../types/wfm';
 import { getCellForSlot } from '../../utils/calendarWeeks';
 import {
@@ -16,19 +17,32 @@ import {
   type DayCell,
   type MonthGridData,
 } from '../../utils/monthGrid';
+import { buildMonthSummary, buildMonthSummaryCsv } from '../../utils/monthSummary';
 import { buildMonthlyPdf } from '../../utils/monthlyPdf';
 import {
+  buildIndividualSchedulesPdf,
+  sanitizeFileName,
+} from '../../utils/pdfExporter';
+import {
+  applyDayChanges,
   getGenerationStatus,
+  getManualEdits,
+  getMonthBoundaryAlerts,
+  getNewProblems,
   getScheduleAlerts,
   hasManualEdits,
   setDayCell,
+  suggestCover,
+  type DayChange,
 } from '../../utils/scaleWorkflow';
-import { getScaleCalendarPeriod } from '../../utils/wfmEngine';
+import { formatDuration, getScaleCalendarPeriod } from '../../utils/wfmEngine';
 import {
   Dialog,
   Field,
   Notice,
   StepHeading,
+  cardClass,
+  headCellClass,
   inputClass,
   linkButtonClass,
   primaryButtonClass,
@@ -38,8 +52,11 @@ import {
 interface ScheduleStepProps {
   scale: ScaleRecord;
   calc: ScaleCalculationResult;
+  /** Mês anterior da mesma escala, para conferir a virada. */
+  previous?: ScaleRecord;
   onUpdateScale: (updater: (prev: ScaleRecord) => ScaleRecord) => void;
-  onGenerate: () => Promise<void>;
+  onGenerate: (options: { keepEdits: boolean }) => Promise<void>;
+  onSelectTab: (tab: WorkspaceTab) => void;
 }
 
 const VISIBLE_ALERTS = 4;
@@ -50,13 +67,16 @@ const CELL_STYLES: Record<DayCell['kind'], string> = {
   absence:
     'bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 font-semibold',
   closed: 'bg-slate-50 dark:bg-slate-950 text-slate-400 dark:text-slate-600',
+  inactive: 'bg-slate-200 dark:bg-slate-800',
 };
 
 export const ScheduleStep: React.FC<ScheduleStepProps> = ({
   scale,
   calc,
+  previous,
   onUpdateScale,
   onGenerate,
+  onSelectTab,
 }) => {
   const [confirming, setConfirming] = useState(false);
   const [editing, setEditing] = useState<{
@@ -69,25 +89,33 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
   const { monthLabel, holidayMap } = getScaleCalendarPeriod(scale);
   const status = getGenerationStatus(scale);
   const grid = useMemo(() => buildMonthGrid(scale), [scale]);
-  const alerts = getScheduleAlerts(calc.alerts);
+  const edits = useMemo(() => getManualEdits(scale), [scale]);
+  const editCount = [...edits.values()].reduce((sum, days) => sum + days.size, 0);
+  const provisionalNames = scale.employees.filter((e) =>
+    /^Colaborador \d+$/.test(e.name.trim())
+  ).length;
+  const alerts = [
+    ...getMonthBoundaryAlerts(scale, previous),
+    ...getScheduleAlerts(calc.alerts),
+  ];
   const visibleAlerts = showAllAlerts ? alerts : alerts.slice(0, VISIBLE_ALERTS);
   const isOpenSomeDay = scale.operation.some((o) => o.active);
   const canGenerate = scale.employees.length > 0 && isOpenSomeDay;
 
-  const generate = async () => {
+  const generate = async (keepEdits: boolean) => {
     setConfirming(false);
     setError('');
     try {
-      await onGenerate();
+      await onGenerate({ keepEdits });
     } catch {
       setError('Não foi possível gerar a escala. Tente de novo.');
     }
   };
 
-  const downloadPdf = () => {
+  const downloadPdf = (build: typeof buildMonthlyPdf) => {
     setError('');
     try {
-      const { doc, fileName } = buildMonthlyPdf(scale);
+      const { doc, fileName } = build(scale);
       doc.save(fileName);
     } catch {
       setError('Não foi possível criar o PDF. Tente de novo.');
@@ -101,7 +129,7 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
           title={`Escala de ${monthLabel}`}
           hint={
             status === 'empty'
-              ? 'Confira os passos anteriores e gere a escala do mês inteiro.'
+              ? 'Confira a equipe e os horários e gere a escala do mês inteiro.'
               : 'Clique em um dia para ajustar o turno de alguém.'
           }
         />
@@ -109,8 +137,17 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
         {!canGenerate && (
           <Notice tone="warning">
             {scale.employees.length === 0
-              ? 'Adicione a equipe no passo 1 para gerar a escala.'
-              : 'Marque pelo menos um dia aberto no passo 2 para gerar a escala.'}
+              ? 'Para começar, adicione quem trabalha nesta escala. '
+              : 'Marque pelo menos um dia aberto para gerar a escala. '}
+            <button
+              type="button"
+              onClick={() =>
+                onSelectTab(scale.employees.length === 0 ? 'people' : 'hours')
+              }
+              className="font-semibold underline cursor-pointer"
+            >
+              {scale.employees.length === 0 ? 'Abrir Equipe' : 'Abrir Horários'}
+            </button>
           </Notice>
         )}
         {canGenerate && status === 'outdated' && (
@@ -129,7 +166,7 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
             onClick={() =>
               status !== 'empty' && hasManualEdits(scale)
                 ? setConfirming(true)
-                : generate()
+                : generate(false)
             }
             className={
               status === 'current' ? secondaryButtonClass : primaryButtonClass
@@ -152,15 +189,41 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
               </button>
               <button
                 type="button"
-                onClick={downloadPdf}
+                onClick={() => downloadPdf(buildMonthlyPdf)}
                 className={secondaryButtonClass}
               >
                 <FileDown className="w-4 h-4" />
                 Baixar PDF
               </button>
+              <button
+                type="button"
+                onClick={() => downloadPdf(buildIndividualSchedulesPdf)}
+                title="Um PDF com uma página por pessoa e espaço para assinatura"
+                className={secondaryButtonClass}
+              >
+                <Users className="w-4 h-4" />
+                Escalas para assinar
+              </button>
             </>
           )}
         </div>
+
+        {status !== 'empty' && provisionalNames > 0 && (
+          <Notice tone="warning">
+            {provisionalNames === 1
+              ? '1 pessoa ainda está com nome provisório'
+              : `${provisionalNames} pessoas ainda estão com nome provisório`}{' '}
+            (“Colaborador 1”). Troque pelo nome real antes de
+            imprimir.{' '}
+            <button
+              type="button"
+              onClick={() => onSelectTab('people')}
+              className="font-semibold underline cursor-pointer"
+            >
+              Abrir Equipe
+            </button>
+          </Notice>
+        )}
 
         {status !== 'empty' &&
           (alerts.length === 0 ? (
@@ -200,11 +263,14 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
           <MonthTable
             grid={grid}
             holidays={holidayMap}
+            edits={edits}
             onSelect={(employee, slot) => setEditing({ employee, slot })}
           />
           <p className="no-print text-xs text-slate-500 dark:text-slate-400">
             {GRID_LEGEND}
+            {editCount > 0 && ' · • = ajustado à mão'}
           </p>
+          <MonthSummary scale={scale} calc={calc} />
           <PrintableMonth scale={scale} grid={grid} monthLabel={monthLabel} />
         </>
       )}
@@ -215,11 +281,11 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
           onClose={() => setConfirming(false)}
         >
           <p className="text-sm text-slate-600 dark:text-slate-300">
-            {scale.generation
-              ? 'Os ajustes feitos à mão neste mês serão substituídos pela nova escala.'
+            {editCount > 0
+              ? `Você ajustou ${editCount === 1 ? '1 dia' : `${editCount} dias`} à mão. Se mantiver, o sistema refaz só o resto da escala em volta deles.`
               : 'Se houver ajustes feitos à mão neste mês, eles serão substituídos pela nova escala.'}
           </p>
-          <div className="flex justify-end gap-3">
+          <div className="flex flex-wrap justify-end gap-3">
             <button
               type="button"
               autoFocus
@@ -230,11 +296,22 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
             </button>
             <button
               type="button"
-              onClick={generate}
-              className={primaryButtonClass}
+              onClick={() => generate(false)}
+              className={
+                editCount > 0 ? secondaryButtonClass : primaryButtonClass
+              }
             >
-              Gerar de novo
+              {editCount > 0 ? 'Descartar ajustes' : 'Gerar de novo'}
             </button>
+            {editCount > 0 && (
+              <button
+                type="button"
+                onClick={() => generate(true)}
+                className={primaryButtonClass}
+              >
+                Manter ajustes
+              </button>
+            )}
           </div>
         </Dialog>
       )}
@@ -244,11 +321,10 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
           scale={scale}
           employee={editing.employee}
           slot={editing.slot}
+          previous={previous}
           onClose={() => setEditing(null)}
-          onSave={(cell) => {
-            onUpdateScale((prev) =>
-              setDayCell(prev, editing.employee.id, editing.slot, cell)
-            );
+          onSave={(changes) => {
+            onUpdateScale((prev) => applyDayChanges(prev, changes));
             setEditing(null);
           }}
         />
@@ -259,9 +335,10 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
 
 const MonthTable: React.FC<{
   grid: MonthGridData;
-  holidays: Map<string, { name: string }>;
+  holidays: Map<string, { name: string; closed?: boolean }>;
+  edits: Map<string, Map<string, ShiftCell>>;
   onSelect: (employee: Employee, slot: CalendarSlot) => void;
-}> = ({ grid, holidays, onSelect }) => (
+}> = ({ grid, holidays, edits, onSelect }) => (
   <div className="no-print overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
     <table className="border-collapse text-xs tabular-nums w-full">
       <thead>
@@ -307,6 +384,8 @@ const MonthTable: React.FC<{
             </th>
             {cells.map((cell, idx) => {
               const slot = grid.slots[idx];
+              const locked = cell.kind === 'absence' || cell.kind === 'inactive';
+              const edited = !locked && edits.get(employee.id)?.has(slot.dateIso);
               return (
                 <td
                   key={slot.dateIso}
@@ -314,17 +393,23 @@ const MonthTable: React.FC<{
                 >
                   <button
                     type="button"
-                    disabled={cell.kind === 'absence'}
+                    disabled={locked}
                     onClick={() => onSelect(employee, slot)}
-                    aria-label={`${employee.name}, dia ${slot.dayOfMonth}: ${getCellText(cell).replace('\n', ' às ')}`}
-                    className={`w-full h-11 px-0.5 whitespace-pre-line leading-tight text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 ${
+                    aria-label={`${employee.name}, dia ${slot.dayOfMonth}: ${getCellText(cell).replace('\n', ' às ')}${edited ? ', ajustado à mão' : ''}`}
+                    className={`relative w-full h-11 px-0.5 whitespace-pre-line leading-tight text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 ${
                       CELL_STYLES[cell.kind]
                     } ${
-                      cell.kind === 'absence'
+                      locked
                         ? ''
                         : 'cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-950'
                     }`}
                   >
+                    {edited && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-0.5 top-0.5 w-1.5 h-1.5 rounded-full bg-emerald-600"
+                      />
+                    )}
                     {getCellText(cell)}
                   </button>
                 </td>
@@ -428,9 +513,10 @@ const DayEditor: React.FC<{
   scale: ScaleRecord;
   employee: Employee;
   slot: CalendarSlot;
-  onSave: (cell: ShiftCell) => void;
+  previous?: ScaleRecord;
+  onSave: (changes: DayChange[]) => void;
   onClose: () => void;
-}> = ({ scale, employee, slot, onSave, onClose }) => {
+}> = ({ scale, employee, slot, previous, onSave, onClose }) => {
   const current = getCellForSlot(employee, slot);
   const usual = Object.values(employee.weeks[0])
     .concat(...employee.weeks.slice(1).map((w) => Object.values(w)))
@@ -444,6 +530,37 @@ const DayEditor: React.FC<{
     suggested?.end ?? scale.operation[slot.dowIdx].close
   );
 
+  const [coverId, setCoverId] = useState('');
+
+  const changed =
+    working !== Boolean(current?.working) ||
+    (working && (start !== current?.start || end !== current?.end));
+  const problems = useMemo(
+    () =>
+      changed && (!working || (start && end))
+        ? getNewProblems(
+            scale,
+            setDayCell(scale, employee.id, slot, { working, start, end }),
+            previous
+          )
+        : [],
+    [scale, previous, employee.id, slot, changed, working, start, end]
+  );
+
+  // Ao dar folga a quem trabalharia, oferece quem está de folga para cobrir.
+  const freed = Boolean(current?.working) && !working;
+  const covers = useMemo(
+    () =>
+      freed
+        ? suggestCover(scale, slot, employee, previous)
+        : [],
+    [scale, previous, employee, slot, freed]
+  );
+  const cover = covers.find((c) => c.employee.id === coverId);
+  const shownProblems = freed && cover ? cover.problems : problems;
+  const day = buildMonthGrid(scale).staff[slot.dayOfMonth - 1];
+  const remaining = day.count - 1 + (cover ? 1 : 0);
+
   return (
     <Dialog
       title={`${employee.name} — ${DAYS[slot.dowIdx].label}, ${slot.dateBr}`}
@@ -452,7 +569,17 @@ const DayEditor: React.FC<{
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          onSave({ working, start, end });
+          onSave(
+            freed && cover
+              ? cover.changes
+              : [
+                  {
+                    employeeId: employee.id,
+                    slot,
+                    cell: { working, start, end },
+                  },
+                ]
+          );
         }}
         className="space-y-4"
       >
@@ -499,6 +626,52 @@ const DayEditor: React.FC<{
             </Field>
           </div>
         )}
+        {freed && covers.length > 0 && (
+          <Field label={`Quem cobre das ${current?.start} às ${current?.end}?`}>
+            <select
+              value={coverId}
+              onChange={(e) => setCoverId(e.target.value)}
+              className={inputClass}
+            >
+              <option value="">Ninguém</option>
+              {covers.map(({ employee: person, problems: issues, swapSlot }) => (
+                <option key={person.id} value={person.id}>
+                  {person.name}
+                  {person.role ? ` (${person.role})` : ''}
+                  {issues.length > 0
+                    ? ' — quebra uma regra'
+                    : swapSlot
+                      ? ` — troca com a folga de ${DAYS[swapSlot.dowIdx].short} ${swapSlot.dateBr}`
+                      : ' — pode cobrir'}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {freed && cover?.swapSlot && (
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            {employee.name} trabalha em {cover.swapSlot.dateBr} no lugar de{' '}
+            {cover.employee.name}, que folga nesse dia. Ninguém perde folga na
+            semana.
+          </p>
+        )}
+        {freed && remaining < day.min && (
+          <Notice tone="warning">
+            O dia fica com {remaining} de {day.min} pessoas necessárias.
+          </Notice>
+        )}
+        {shownProblems.length > 0 && (
+          <Notice tone="warning">
+            <p className="font-semibold">Esta mudança cria um problema:</p>
+            <ul className="mt-1 list-disc pl-5 space-y-1">
+              {shownProblems.map((p) => (
+                <li key={`${p.id} ${p.detail}`}>
+                  <strong>{p.title}:</strong> {p.detail}
+                </li>
+              ))}
+            </ul>
+          </Notice>
+        )}
         <div className="flex items-center justify-end gap-3">
           <button type="button" onClick={onClose} className={linkButtonClass}>
             Cancelar
@@ -509,5 +682,112 @@ const DayEditor: React.FC<{
         </div>
       </form>
     </Dialog>
+  );
+};
+
+/** Totais previstos por pessoa, para conferir com o ponto e enviar à folha. */
+const MonthSummary: React.FC<{
+  scale: ScaleRecord;
+  calc: ScaleCalculationResult;
+}> = ({ scale, calc }) => {
+  const rows = buildMonthSummary(scale, calc);
+  const { year, month } = getScaleCalendarPeriod(scale);
+
+  const downloadCsv = () => {
+    const url = URL.createObjectURL(
+      new Blob([buildMonthSummaryCsv(scale, calc)], {
+        type: 'text/csv;charset=utf-8',
+      })
+    );
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `resumo_${sanitizeFileName(scale.scaleName)}_${year}_${String(month).padStart(2, '0')}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const cell = 'px-2 py-2 text-sm text-right tabular-nums';
+  return (
+    <section className={`no-print ${cardClass} space-y-3`}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+            Resumo do mês para a folha
+          </h3>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Totais previstos na escala. Para pagar, confira com o ponto.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={downloadCsv}
+          className={secondaryButtonClass}
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          Baixar para Excel
+        </button>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[860px]">
+          <thead>
+            <tr>
+              <th className={headCellClass}>Nome</th>
+              {[
+                'Dias',
+                'Folgas',
+                'Ausências',
+                'Horas',
+                'Horas extras',
+                'Horas noturnas',
+                'Domingos',
+              ].map((label) => (
+                <th key={label} className={`${headCellClass} !text-right`}>
+                  {label}
+                </th>
+              ))}
+              <th className={headCellClass}>Feriados trabalhados</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr
+                key={row.employee.id}
+                className="border-t border-slate-100 dark:border-slate-800"
+              >
+                <td className="px-2 py-2 text-sm font-medium">
+                  {row.employee.name}
+                </td>
+                <td className={cell}>{row.workedDays}</td>
+                <td className={cell}>{row.restDays}</td>
+                <td className={cell}>
+                  {Object.values(row.absences).reduce((sum, n) => sum + n, 0)}
+                </td>
+                <td className={cell}>{formatDuration(row.workedMins)}</td>
+                <td className={cell}>{formatDuration(row.overtimeMins)}</td>
+                <td className={cell}>{formatDuration(row.nightMins)}</td>
+                <td className={cell}>{row.sundays}</td>
+                <td className="px-2 py-2 text-sm">
+                  {[
+                    row.holidaysPaid.length > 0 &&
+                      `${row.holidaysPaid.join(', ')} em dobro`,
+                    row.holidaysCompensated.length > 0 &&
+                      `${row.holidaysCompensated.join(', ')} com folga a dar`,
+                  ]
+                    .filter(Boolean)
+                    .join('; ') || '–'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {scale.scaleModel === '12x36' && (
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Na 12x36, as horas extras são o que passa da média semanal no mês
+          (Decreto 13.173/2026, art. 3º); elas podem ser compensadas em vez de
+          pagas. Confirme na convenção coletiva a regra dos feriados.
+        </p>
+      )}
+    </section>
   );
 };

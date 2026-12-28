@@ -161,6 +161,28 @@ export function getScaleCalendarPeriod(scale: ScaleRecord): {
   };
 }
 
+/** Dia com expediente: aberto na semana e sem feriado marcado como fechado. */
+export function isOpenOnDate(
+  scale: ScaleRecord,
+  slot: Pick<CalendarSlot, 'dowIdx' | 'dateIso'>
+): boolean {
+  return (
+    Boolean(scale.operation[slot.dowIdx]?.active) &&
+    !scale.holidays?.some((h) => h.closed && h.date === slot.dateIso)
+  );
+}
+
+/** Falso antes da admissão e depois do desligamento. */
+export function isEmployedOnDate(
+  emp: Pick<Employee, 'admissionDate' | 'terminationDate'>,
+  dateIso: string
+): boolean {
+  return (
+    (!emp.admissionDate || dateIso >= emp.admissionDate) &&
+    (!emp.terminationDate || dateIso <= emp.terminationDate)
+  );
+}
+
 export function getEmployeeAbsenceOnDate(
   scale: ScaleRecord,
   employeeId: string,
@@ -846,8 +868,24 @@ export function calculateScaleMetrics(scale: ScaleRecord): ScaleCalculationResul
     totalOvertimeCostCurrentDiv += empHeHours * hourlyRateCurrent * 1.5;
     totalOvertimeCost220Div += empHeHours * hourlyRate220 * 1.5;
 
-    const totalNightPayableHours =
-      (empCycleNightClockMins + empCycleNightBonusMins) / 60;
+    let monthWorkedMins = 0;
+    let monthNightMins = 0;
+    let monthNightBonusMins = 0;
+    let monthSundaysWorked = 0;
+    monthSlots.forEach((slot) => {
+      if (getEmployeeAbsenceOnDate(scale, emp.id, slot.dateIso)) return;
+      const info = analyzeShift(
+        getCellForSlot(emp, slot),
+        scale.breakMinutes,
+        scale.scaleModel
+      );
+      monthWorkedMins += info.workedMins;
+      monthNightMins += info.nightClockMins;
+      monthNightBonusMins += info.nightReducedBonusMins;
+      if (slot.dowIdx === 6 && info.workedMins > 0) monthSundaysWorked++;
+    });
+    // O adicional noturno é devido no mês inteiro, inclusive nos dias 29 a 31.
+    const totalNightPayableHours = (monthNightMins + monthNightBonusMins) / 60;
     totalNightBonusCost += totalNightPayableHours * hourlyRateCurrent * 0.2;
 
     const extraDays = emp.monthExtraDays ?? createEmptyMonthExtraDays();
@@ -971,6 +1009,10 @@ export function calculateScaleMetrics(scale: ScaleRecord): ScaleCalculationResul
       workedDaysInMonth,
       holidaysWorked: empHolidaysWorked,
       contractOk,
+      monthWorkedMins,
+      monthOvertimeMins: empCycleOvertimeMins,
+      monthNightMins,
+      monthSundaysWorked,
     });
   });
 
@@ -978,7 +1020,7 @@ export function calculateScaleMetrics(scale: ScaleRecord): ScaleCalculationResul
   const shortDays: string[] = [];
   monthSlots.forEach((slot) => {
     const op = scale.operation[slot.dowIdx];
-    if (!op?.active || op.minStaff <= 0) return;
+    if (!isOpenOnDate(scale, slot) || op.minStaff <= 0) return;
     const working = scale.employees.filter(
       (emp) =>
         getCellForSlot(emp, slot)?.working &&

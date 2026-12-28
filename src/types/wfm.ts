@@ -32,11 +32,13 @@ export type OperationPresetId =
   | 'duplicate';
 
 export type WorkspaceTab =
-  | 'home'
+  | 'schedule'
+  | 'people'
+  | 'hours'
+  | 'timeoff'
   | 'overview'
   | 'team'
   | 'hr'
-  | 'matrix'
   | 'generated'
   | 'analytics'
   | 'docs'
@@ -58,6 +60,8 @@ export interface Employee {
   art386: boolean;
   employeeCode?: string;
   admissionDate?: string;
+  /** Último dia de trabalho de quem saiu da empresa (YYYY-MM-DD). */
+  terminationDate?: string;
   contractType?: ContractType;
   costCenter?: string;
   preferredRestDay?: DayKey | 'none';
@@ -76,6 +80,8 @@ export interface HolidayItem {
   name: string;
   scope: 'national' | 'regional';
   compensation: 'pay_100' | 'comp_off';
+  /** Sem expediente neste feriado: ninguém é escalado. */
+  closed?: boolean;
 }
 
 export interface EmployeeAbsence {
@@ -162,7 +168,12 @@ export interface ScaleRecord {
   /** Liga os meses de uma mesma escala. Ausente: a escala é a primeira da série. */
   seriesId?: string;
   /** Dados e grade da última geração, para detectar mudanças e ajustes manuais. */
-  generation?: { inputs: string; grid: Record<string, string> };
+  generation?: {
+    inputs: string;
+    grid: Record<string, string>;
+    /** Dias ajustados à mão que a última geração manteve, por colaborador. */
+    keptEdits?: Record<string, string[]>;
+  };
 }
 
 export interface AuditSnapshot {
@@ -224,6 +235,11 @@ export interface EmployeeAuditRow {
   workedDaysInMonth: number;
   holidaysWorked: number;
   contractOk: boolean;
+  /** Totais do mês inteiro, inclusive os dias 29 a 31. */
+  monthWorkedMins: number;
+  monthOvertimeMins: number;
+  monthNightMins: number;
+  monthSundaysWorked: number;
 }
 
 export interface HourlyChartPoint {

@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
   Moon,
+  Pencil,
   Plus,
-  Settings2,
   Sun,
 } from 'lucide-react';
 import { MONTH_NAMES_PT } from '../../constants/brazilHolidays';
@@ -12,8 +13,12 @@ import type {
   EmployeeAbsence,
   ScaleCalculationResult,
   ScaleRecord,
+  WorkspaceTab,
 } from '../../types/wfm';
-import { getSeriesId, hasShifts } from '../../utils/scaleWorkflow';
+import {
+  findPreviousMonth,
+  getSeriesId,
+} from '../../utils/scaleWorkflow';
 import { getScaleCalendarPeriod } from '../../utils/wfmEngine';
 import { HoursStep } from './HoursStep';
 import { ScheduleStep } from './ScheduleStep';
@@ -34,6 +39,8 @@ interface SimpleWorkspaceProps {
   scales: ScaleRecord[];
   calc: ScaleCalculationResult;
   saveState: 'saved' | 'saving' | 'failed';
+  activeTab: WorkspaceTab;
+  onSelectTab: (tab: WorkspaceTab) => void;
   onUpdateScale: (updater: (prev: ScaleRecord) => ScaleRecord) => void;
   onSwitchScale: (scaleId: string) => Promise<void>;
   onOpenMonth: (year: number, month: number) => Promise<void>;
@@ -44,16 +51,29 @@ interface SimpleWorkspaceProps {
   }) => Promise<void>;
   onAddAbsence: (absence: EmployeeAbsence) => void;
   onRemoveAbsence: (absenceId: string) => void;
-  onGenerate: () => Promise<void>;
+  /** Muda todos os meses da escala aberta. */
+  onUpdateSeries: (change: (scale: ScaleRecord) => ScaleRecord) => void;
+  onGenerate: (options: { keepEdits: boolean }) => Promise<void>;
   onToggleDarkMode: () => void;
-  onOpenAdvanced: () => void;
+  /** Conteúdo das telas do menu "Mais". */
+  children: React.ReactNode;
 }
 
-const STEPS = [
-  'Equipe',
-  'Horários e mínimo por dia',
-  'Férias e folgas',
-  'Gerar e imprimir',
+const MAIN_TABS: { id: WorkspaceTab; label: string }[] = [
+  { id: 'schedule', label: 'Escala do mês' },
+  { id: 'people', label: 'Equipe' },
+  { id: 'hours', label: 'Horários' },
+  { id: 'timeoff', label: 'Férias, folgas e feriados' },
+];
+
+const MORE_TABS: { id: WorkspaceTab; label: string }[] = [
+  { id: 'analytics', label: 'Custos e cobertura' },
+  { id: 'team', label: 'Salários e ficha dos funcionários' },
+  { id: 'hr', label: 'Férias vencidas, cargos e trocas' },
+  { id: 'overview', label: 'Empresas e configurações' },
+  { id: 'generated', label: 'Histórico de escalas' },
+  { id: 'database', label: 'Backup, cópias e exclusão' },
+  { id: 'docs', label: 'Regras trabalhistas' },
 ];
 
 const SAVE_LABELS = {
@@ -79,30 +99,104 @@ function listSeries(scales: ScaleRecord[], active: ScaleRecord): ScaleRecord[] {
   );
 }
 
+const tabClass = (active: boolean) =>
+  `inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+    active
+      ? 'border-emerald-600 bg-emerald-600 text-white'
+      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+  }`;
+
+/** Telas de uso eventual, no mesmo menu das principais. */
+const MoreMenu: React.FC<{
+  activeTab: WorkspaceTab;
+  onSelect: (tab: WorkspaceTab) => void;
+}> = ({ activeTab, onSelect }) => {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const current = MORE_TABS.find((t) => t.id === activeTab);
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: MouseEvent) => {
+      if (!ref.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', closeOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('mousedown', closeOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [open]);
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={tabClass(Boolean(current))}
+      >
+        {current ? `Mais: ${current.label}` : 'Mais'}
+        <ChevronDown className="w-4 h-4" />
+      </button>
+      {open && (
+        <ul className="absolute left-0 z-30 mt-1 w-72 max-w-[80vw] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 py-1 shadow-xl">
+          {MORE_TABS.map(({ id, label }) => (
+            <li key={id}>
+              <button
+                type="button"
+                aria-current={activeTab === id ? 'page' : undefined}
+                onClick={() => {
+                  setOpen(false);
+                  onSelect(id);
+                }}
+                className="w-full px-4 py-2 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer aria-[current]:font-semibold"
+              >
+                {label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+};
+
 export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
   accountMenu,
   scale,
   scales,
   calc,
   saveState,
+  activeTab,
+  onSelectTab,
   onUpdateScale,
   onSwitchScale,
   onOpenMonth,
   onCreateScale,
   onAddAbsence,
   onRemoveAbsence,
+  onUpdateSeries,
   onGenerate,
   onToggleDarkMode,
-  onOpenAdvanced,
+  children,
 }) => {
-  const [step, setStep] = useState(() => (hasShifts(scale) ? 3 : 0));
   const [creating, setCreating] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const previous = useMemo(
+    () => findPreviousMonth(scale, scales),
+    [scale, scales]
+  );
   const { year, month } = getScaleCalendarPeriod(scale);
 
-  const goTo = (next: number) => {
-    setStep(next);
+  const goTo = (next: WorkspaceTab) => {
+    onSelectTab(next);
     window.scrollTo(0, 0);
   };
+  const isMainTab = MAIN_TABS.some((t) => t.id === activeTab);
 
   const shiftMonth = (delta: number) => {
     const target = new Date(year, month - 1 + delta, 1);
@@ -126,6 +220,15 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
               ))}
             </select>
           </Field>
+          <button
+            type="button"
+            aria-label="Mudar o nome da escala"
+            title="Mudar o nome da escala"
+            onClick={() => setRenaming(true)}
+            className={`${secondaryButtonClass} !p-2.5 -ml-2`}
+          >
+            <Pencil className="w-4 h-4" />
+          </button>
           <button
             type="button"
             onClick={() => setCreating(true)}
@@ -180,51 +283,28 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
                 <Moon className="w-4 h-4" />
               )}
             </button>
-            <button
-              type="button"
-              onClick={onOpenAdvanced}
-              className={`${secondaryButtonClass} !py-2`}
-            >
-              <Settings2 className="w-4 h-4" />
-              Avançado
-            </button>
             {accountMenu}
           </div>
         </div>
       </header>
 
       <main className="max-w-[1500px] mx-auto px-4 sm:px-6 py-6 space-y-6 print:p-0 print:max-w-none">
-        <nav aria-label="Passos" className="no-print">
-          <ol className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-            {STEPS.map((label, idx) => {
-              const active = idx === step;
-              return (
-                <li key={label}>
-                  <button
-                    type="button"
-                    onClick={() => goTo(idx)}
-                    aria-current={active ? 'step' : undefined}
-                    className={`w-full h-full flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm font-semibold cursor-pointer ${
-                      active
-                        ? 'border-emerald-600 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-100'
-                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <span
-                      className={`flex w-6 h-6 shrink-0 items-center justify-center rounded-full text-xs ${
-                        active
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-                      }`}
-                    >
-                      {idx + 1}
-                    </span>
-                    {label}
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
+        <nav
+          aria-label="Menu principal"
+          className="no-print flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3"
+        >
+          {MAIN_TABS.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => goTo(id)}
+              aria-current={activeTab === id ? 'page' : undefined}
+              className={tabClass(activeTab === id)}
+            >
+              {label}
+            </button>
+          ))}
+          <MoreMenu activeTab={activeTab} onSelect={goTo} />
         </nav>
 
         {saveState === 'failed' && (
@@ -236,13 +316,13 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
         )}
 
         <div key={scale.id}>
-          {step === 0 && (
+          {activeTab === 'people' && (
             <TeamStep scale={scale} onUpdateScale={onUpdateScale} />
           )}
-          {step === 1 && (
+          {activeTab === 'hours' && (
             <HoursStep scale={scale} onUpdateScale={onUpdateScale} />
           )}
-          {step === 2 && (
+          {activeTab === 'timeoff' && (
             <TimeOffStep
               scale={scale}
               onUpdateScale={onUpdateScale}
@@ -250,50 +330,66 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
               onRemoveAbsence={onRemoveAbsence}
             />
           )}
-          {step === 3 && (
+          {activeTab === 'schedule' && (
             <ScheduleStep
               scale={scale}
               calc={calc}
+              previous={previous}
               onUpdateScale={onUpdateScale}
               onGenerate={onGenerate}
+              onSelectTab={goTo}
             />
           )}
+          {!isMainTab && <div className="space-y-6">{children}</div>}
         </div>
 
-        <div className="no-print flex justify-between gap-3">
-          {step > 0 ? (
+        {isMainTab && activeTab !== 'schedule' && (
+          <div className="no-print flex flex-wrap items-center justify-end gap-3">
+            <span className="text-sm text-slate-500 dark:text-slate-400">
+              As mudanças são salvas sozinhas.
+            </span>
             <button
               type="button"
-              onClick={() => goTo(step - 1)}
-              className={secondaryButtonClass}
-            >
-              <ArrowLeft className="w-4 h-4" />
-              Voltar
-            </button>
-          ) : (
-            <span />
-          )}
-          {step < STEPS.length - 1 && (
-            <button
-              type="button"
-              onClick={() => goTo(step + 1)}
+              onClick={() => goTo('schedule')}
               className={primaryButtonClass}
             >
-              Continuar
+              Ver a escala
               <ArrowRight className="w-4 h-4" />
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </main>
 
       {creating && (
-        <NewScaleDialog
-          defaultCompany={scale.companyName ?? ''}
+        <ScaleDialog
+          title="Nova escala"
+          submitLabel="Criar escala"
+          initial={{
+            scaleName: '',
+            companyName: scale.companyName ?? '',
+            scaleUnit: '',
+          }}
           onClose={() => setCreating(false)}
-          onCreate={async (fields) => {
+          onSubmit={async (fields) => {
             await onCreateScale(fields);
             setCreating(false);
-            goTo(0);
+            goTo('people');
+          }}
+        />
+      )}
+      {renaming && (
+        <ScaleDialog
+          title="Dados da escala"
+          submitLabel="Salvar"
+          initial={{
+            scaleName: scale.scaleName,
+            companyName: scale.companyName ?? '',
+            scaleUnit: scale.scaleUnit,
+          }}
+          onClose={() => setRenaming(false)}
+          onSubmit={async (fields) => {
+            onUpdateSeries((s) => ({ ...s, ...fields }));
+            setRenaming(false);
           }}
         />
       )}
@@ -301,22 +397,24 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
   );
 };
 
-const NewScaleDialog: React.FC<{
-  defaultCompany: string;
+const ScaleDialog: React.FC<{
+  title: string;
+  submitLabel: string;
+  initial: { scaleName: string; companyName: string; scaleUnit: string };
   onClose: () => void;
-  onCreate: SimpleWorkspaceProps['onCreateScale'];
-}> = ({ defaultCompany, onClose, onCreate }) => {
-  const [scaleName, setScaleName] = useState('');
-  const [companyName, setCompanyName] = useState(defaultCompany);
-  const [scaleUnit, setScaleUnit] = useState('');
+  onSubmit: SimpleWorkspaceProps['onCreateScale'];
+}> = ({ title, submitLabel, initial, onClose, onSubmit }) => {
+  const [scaleName, setScaleName] = useState(initial.scaleName);
+  const [companyName, setCompanyName] = useState(initial.companyName);
+  const [scaleUnit, setScaleUnit] = useState(initial.scaleUnit);
 
   return (
-    <Dialog title="Nova escala" onClose={onClose}>
+    <Dialog title={title} onClose={onClose}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           if (!scaleName.trim()) return;
-          onCreate({
+          onSubmit({
             scaleName: scaleName.trim(),
             companyName: companyName.trim(),
             scaleUnit: scaleUnit.trim(),
@@ -354,7 +452,7 @@ const NewScaleDialog: React.FC<{
             Cancelar
           </button>
           <button type="submit" className={primaryButtonClass}>
-            Criar escala
+            {submitLabel}
           </button>
         </div>
       </form>

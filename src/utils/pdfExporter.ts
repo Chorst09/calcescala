@@ -22,6 +22,7 @@ import {
   getEmployeeAbsenceOnDate,
   getOperationWindowMinutes,
   getScaleCalendarPeriod,
+  isEmployedOnDate,
 } from './wfmEngine';
 
 function getLastY(doc: jsPDF, fallbackY: number): number {
@@ -560,18 +561,43 @@ export function exportIndividualEmployeePdf(
   if (!emp) {
     throw new Error('Colaborador não encontrado.');
   }
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  drawIndividualSchedule(doc, scale, calculateScaleMetrics(scale), empIdx);
+  const { year, month } = getScaleCalendarPeriod(scale);
+  const fileName = `escala_individual_${sanitizeFileName(emp.name)}_${year}_${String(month).padStart(2, '0')}.pdf`;
+  doc.save(fileName);
+  return fileName;
+}
 
+/** Um PDF com a escala de cada pessoa em sua página, com espaço para assinar. */
+export function buildIndividualSchedulesPdf(scale: ScaleRecord): {
+  doc: jsPDF;
+  fileName: string;
+} {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const calc = calculateScaleMetrics(scale);
+  scale.employees.forEach((_, idx) => {
+    if (idx > 0) doc.addPage();
+    drawIndividualSchedule(doc, scale, calc, idx);
+  });
+  const { year, month } = getScaleCalendarPeriod(scale);
+  return {
+    doc,
+    fileName: `escalas_individuais_${sanitizeFileName(scale.scaleName)}_${year}_${String(month).padStart(2, '0')}.pdf`,
+  };
+}
+
+function drawIndividualSchedule(
+  doc: jsPDF,
+  scale: ScaleRecord,
+  calc: ScaleCalculationResult,
+  empIdx: number
+): void {
+  const emp = scale.employees[empIdx];
   const rowAudit = calc.employeeRows[empIdx];
   const model = SCALE_MODELS[scale.scaleModel] || SCALE_MODELS['5x2'];
   const calInfo = getScaleCalendarPeriod(scale);
   const cMeta = CONTRACT_TYPE_META[emp.contractType || 'clt'];
-
-  const doc = new jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format: 'a4',
-  });
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const marginX = 14;
@@ -628,6 +654,7 @@ export function exportIndividualEmployeePdf(
   });
 
   let totalWorkedMins = 0;
+  let restDays = 0;
   const rows: string[][] = [];
 
   for (let d = 1; d <= calInfo.daysInMonth; d++) {
@@ -661,6 +688,11 @@ export function exportIndividualEmployeePdf(
             ? `Feriado (${hol.name}) — Adicional 100%`
             : `Feriado (${hol.name}) — Folga Compensatória`;
       }
+    } else if (!isEmployedOnDate(emp, slot.dateIso)) {
+      statusText = '—';
+      obsText = 'Fora do período de contrato';
+    } else {
+      restDays++;
     }
 
     rows.push([
@@ -732,7 +764,7 @@ export function exportIndividualEmployeePdf(
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(15, 23, 42);
   doc.text(
-    `Resumo Mensal: ${rowAudit?.workedDaysInMonth ?? 0} dias trabalhados · ${rowAudit?.monthlyRestDays ?? 0} folgas · Carga total ${formatDuration(totalWorkedMins)}`,
+    `Resumo Mensal: ${rowAudit?.workedDaysInMonth ?? 0} dias trabalhados · ${restDays} folgas · Carga total ${formatDuration(totalWorkedMins)}`,
     marginX,
     sigY
   );
@@ -751,8 +783,4 @@ export function exportIndividualEmployeePdf(
 
   doc.line(pageWidth - marginX - 78, sigY + 21, pageWidth - marginX, sigY + 21);
   doc.text('Gestão / Recursos Humanos', pageWidth - marginX - 78, sigY + 25.5);
-
-  const fileName = `escala_individual_${sanitizeFileName(emp.name)}_${calInfo.year}_${String(calInfo.month).padStart(2, '0')}.pdf`;
-  doc.save(fileName);
-  return fileName;
 }
