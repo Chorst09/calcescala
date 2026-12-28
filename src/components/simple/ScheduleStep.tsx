@@ -7,6 +7,7 @@ import type {
   ScaleCalculationResult,
   ScaleRecord,
   ShiftCell,
+  WorkspaceTab,
 } from '../../types/wfm';
 import { getCellForSlot } from '../../utils/calendarWeeks';
 import {
@@ -55,6 +56,7 @@ interface ScheduleStepProps {
   previous?: ScaleRecord;
   onUpdateScale: (updater: (prev: ScaleRecord) => ScaleRecord) => void;
   onGenerate: (options: { keepEdits: boolean }) => Promise<void>;
+  onSelectTab: (tab: WorkspaceTab) => void;
 }
 
 const VISIBLE_ALERTS = 4;
@@ -74,6 +76,7 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
   previous,
   onUpdateScale,
   onGenerate,
+  onSelectTab,
 }) => {
   const [confirming, setConfirming] = useState(false);
   const [editing, setEditing] = useState<{
@@ -126,7 +129,7 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
           title={`Escala de ${monthLabel}`}
           hint={
             status === 'empty'
-              ? 'Confira os passos anteriores e gere a escala do mês inteiro.'
+              ? 'Confira a equipe e os horários e gere a escala do mês inteiro.'
               : 'Clique em um dia para ajustar o turno de alguém.'
           }
         />
@@ -134,8 +137,17 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
         {!canGenerate && (
           <Notice tone="warning">
             {scale.employees.length === 0
-              ? 'Adicione a equipe no passo 1 para gerar a escala.'
-              : 'Marque pelo menos um dia aberto no passo 2 para gerar a escala.'}
+              ? 'Para começar, adicione quem trabalha nesta escala. '
+              : 'Marque pelo menos um dia aberto para gerar a escala. '}
+            <button
+              type="button"
+              onClick={() =>
+                onSelectTab(scale.employees.length === 0 ? 'people' : 'hours')
+              }
+              className="font-semibold underline cursor-pointer"
+            >
+              {scale.employees.length === 0 ? 'Abrir Equipe' : 'Abrir Horários'}
+            </button>
           </Notice>
         )}
         {canGenerate && status === 'outdated' && (
@@ -201,8 +213,15 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
             {provisionalNames === 1
               ? '1 pessoa ainda está com nome provisório'
               : `${provisionalNames} pessoas ainda estão com nome provisório`}{' '}
-            (“Colaborador 1”). Troque pelo nome real no passo 1 antes de
-            imprimir.
+            (“Colaborador 1”). Troque pelo nome real antes de
+            imprimir.{' '}
+            <button
+              type="button"
+              onClick={() => onSelectTab('people')}
+              className="font-semibold underline cursor-pointer"
+            >
+              Abrir Equipe
+            </button>
           </Notice>
         )}
 

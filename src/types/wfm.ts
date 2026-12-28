@@ -32,11 +32,13 @@ export type OperationPresetId =
   | 'duplicate';
 
 export type WorkspaceTab =
-  | 'home'
+  | 'schedule'
+  | 'people'
+  | 'hours'
+  | 'timeoff'
   | 'overview'
   | 'team'
   | 'hr'
-  | 'matrix'
   | 'generated'
   | 'analytics'
   | 'docs'

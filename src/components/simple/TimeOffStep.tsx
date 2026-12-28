@@ -98,7 +98,7 @@ export const TimeOffStep: React.FC<TimeOffStepProps> = ({
           hint="Férias, atestados e folgas preferidas."
         />
         <Notice tone="warning">
-          Adicione a equipe no passo 1 para lançar férias e folgas.
+          Adicione as pessoas na tela Equipe para lançar férias e folgas.
         </Notice>
       </div>
     );
@@ -108,7 +108,7 @@ export const TimeOffStep: React.FC<TimeOffStepProps> = ({
     <div className="space-y-5">
       <StepHeading
         title={`Quem vai estar fora em ${monthLabel}?`}
-        hint="Quem está ausente não recebe turno. Se ninguém estiver fora, siga para o próximo passo."
+        hint="Quem está ausente não recebe turno. Depois de mudar algo aqui, gere a escala de novo."
       />
 
       <form onSubmit={addAbsence} className={`${cardClass} space-y-3`}>
