@@ -20,6 +20,7 @@ import {
   getSeriesId,
 } from '../../utils/scaleWorkflow';
 import { getScaleCalendarPeriod } from '../../utils/wfmEngine';
+import { HomePage } from './HomePage';
 import { HoursStep } from './HoursStep';
 import { ScheduleStep } from './ScheduleStep';
 import { TeamStep } from './TeamStep';
@@ -60,6 +61,7 @@ interface SimpleWorkspaceProps {
 }
 
 const MAIN_TABS: { id: WorkspaceTab; label: string }[] = [
+  { id: 'home', label: 'Início' },
   { id: 'schedule', label: 'Escala do mês' },
   { id: 'people', label: 'Equipe' },
   { id: 'hours', label: 'Horários' },
@@ -136,6 +138,7 @@ const MoreMenu: React.FC<{
       <button
         type="button"
         aria-expanded={open}
+        aria-current={current ? 'page' : undefined}
         onClick={() => setOpen((v) => !v)}
         className={tabClass(Boolean(current))}
       >
@@ -289,23 +292,25 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
       </header>
 
       <main className="max-w-[1500px] mx-auto px-4 sm:px-6 py-6 space-y-6 print:p-0 print:max-w-none">
-        <nav
-          aria-label="Menu principal"
-          className="no-print flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3"
-        >
-          {MAIN_TABS.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => goTo(id)}
-              aria-current={activeTab === id ? 'page' : undefined}
-              className={tabClass(activeTab === id)}
-            >
-              {label}
-            </button>
-          ))}
-          <MoreMenu activeTab={activeTab} onSelect={goTo} />
-        </nav>
+        {activeTab !== 'home' && (
+          <nav
+            aria-label="Menu principal"
+            className="no-print flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3"
+          >
+            {MAIN_TABS.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => goTo(id)}
+                aria-current={activeTab === id ? 'page' : undefined}
+                className={tabClass(activeTab === id)}
+              >
+                {label}
+              </button>
+            ))}
+            <MoreMenu activeTab={activeTab} onSelect={goTo} />
+          </nav>
+        )}
 
         {saveState === 'failed' && (
           <Notice tone="error">
@@ -316,6 +321,7 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
         )}
 
         <div key={scale.id}>
+          {activeTab === 'home' && <HomePage scale={scale} onSelect={goTo} />}
           {activeTab === 'people' && (
             <TeamStep scale={scale} onUpdateScale={onUpdateScale} />
           )}
@@ -343,7 +349,7 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
           {!isMainTab && <div className="space-y-6">{children}</div>}
         </div>
 
-        {isMainTab && activeTab !== 'schedule' && (
+        {isMainTab && activeTab !== 'home' && activeTab !== 'schedule' && (
           <div className="no-print flex flex-wrap items-center justify-end gap-3">
             <span className="text-sm text-slate-500 dark:text-slate-400">
               As mudanças são salvas sozinhas.

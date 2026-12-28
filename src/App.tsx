@@ -132,7 +132,7 @@ export default function App({ accountMenu }: AppProps) {
   const [snapshots, setSnapshots] = useState<AuditSnapshotSummary[]>([]);
   const [generatedScales, setGeneratedScales] = useState<GeneratedScaleSummary[]>([]);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('schedule');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('home');
   const [saveFailed, setSaveFailed] = useState(false);
   const activeScaleRef = useRef(activeScale);
   activeScaleRef.current = activeScale;
