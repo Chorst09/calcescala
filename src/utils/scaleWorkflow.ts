@@ -303,26 +303,22 @@ export function openMonth(
   );
 }
 
-export function createBlankScale(params: {
-  companyName: string;
-  scaleName: string;
-  scaleUnit: string;
-  darkMode: boolean;
-  defaultSalary: number;
-  today?: Date;
-}): ScaleRecord {
-  const { today = new Date(), ...fields } = params;
-  // A escala normalmente é montada antes de o mês começar.
-  const target = new Date(today.getFullYear(), today.getMonth() + 1, 1);
-  const year = target.getFullYear();
-  const month = target.getMonth() + 1;
-  return createDefaultScaleRecord({
-    ...fields,
-    calendarYear: year,
-    calendarMonth: month,
-    legalStage: getLegalStageForMonth('stage1_standard', year, month),
-    employees: [],
+/** Uma entrada por escala: o mês aberto ou, nas demais, o mês mais recente. */
+export function listSeries(
+  scales: ScaleRecord[],
+  active: ScaleRecord
+): ScaleRecord[] {
+  const monthOf = (s: ScaleRecord) =>
+    (s.calendarYear ?? 2026) * 12 + (s.calendarMonth ?? 12);
+  const bySeries = new Map<string, ScaleRecord>();
+  scales.forEach((s) => {
+    const current = bySeries.get(getSeriesId(s));
+    if (!current || monthOf(s) > monthOf(current)) {
+      bySeries.set(getSeriesId(s), s);
+    }
   });
+  bySeries.set(getSeriesId(active), active);
+  return [...bySeries.values()];
 }
 
 export function addAbsence(

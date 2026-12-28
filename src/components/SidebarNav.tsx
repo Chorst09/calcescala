@@ -1,0 +1,333 @@
+import React from 'react';
+import {
+  BarChart3,
+  BookOpen,
+  Building2,
+  CalendarCheck,
+  CalendarDays,
+  CalendarRange,
+  CalendarX2,
+  Clock,
+  Database,
+  Home,
+  Moon,
+  Sparkles,
+  Sun,
+  UserCog,
+  Wand2,
+  Users,
+  X,
+} from 'lucide-react';
+import type { ScaleRecord, WorkspaceTab } from '../types/wfm';
+
+interface SidebarNavProps {
+  activeTab: WorkspaceTab;
+  activeScale: ScaleRecord;
+  generatedCount: number;
+  hasUnsavedChanges: boolean;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  onSelectTab: (tab: WorkspaceTab) => void;
+  onGenerateCycle: () => void;
+  onOpenBatchModal: () => void;
+  onToggleDarkMode: () => void;
+}
+
+interface NavGroup {
+  title: string;
+  items: {
+    id: WorkspaceTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }[];
+}
+
+export const SidebarNav: React.FC<SidebarNavProps> = ({
+  activeTab,
+  activeScale,
+  generatedCount,
+  hasUnsavedChanges,
+  mobileOpen,
+  onCloseMobile,
+  onSelectTab,
+  onGenerateCycle,
+  onOpenBatchModal,
+  onToggleDarkMode,
+}) => {
+  const groups: NavGroup[] = [
+    {
+      title: 'Planejamento',
+      items: [
+        {
+          id: 'home',
+          label: 'Página Inicial',
+          icon: Home,
+        },
+        {
+          id: 'overview',
+          label: 'Visão por Empresa',
+          icon: Building2,
+        },
+        {
+          id: 'team',
+          label: 'Funcionários',
+          icon: Users,
+          badge: activeScale.employees.length,
+        },
+        {
+          id: 'hr',
+          label: 'Feriados, Férias & RH',
+          icon: CalendarRange,
+          badge: activeScale.absences?.length || undefined,
+        },
+        {
+          id: 'matrix',
+          label: 'Grade Mensal',
+          icon: CalendarDays,
+        },
+      ],
+    },
+    {
+      title: 'Montagem rápida',
+      items: [
+        { id: 'schedule', label: 'Escala do mês', icon: Wand2 },
+        { id: 'people', label: 'Admissão e desligamento', icon: UserCog },
+        { id: 'hours', label: 'Horários e mínimo por dia', icon: Clock },
+        { id: 'timeoff', label: 'Folgas e ausências', icon: CalendarX2 },
+      ],
+    },
+    {
+      title: 'Resultados & Análise',
+      items: [
+        {
+          id: 'generated',
+          label: 'Escalas geradas',
+          icon: CalendarCheck,
+          badge: generatedCount,
+        },
+        {
+          id: 'analytics',
+          label: 'Curva & Custos',
+          icon: BarChart3,
+        },
+      ],
+    },
+    {
+      title: 'Sistema',
+      items: [
+        {
+          id: 'docs',
+          label: 'Documentação',
+          icon: BookOpen,
+        },
+        {
+          id: 'database',
+          label: 'Banco de Dados',
+          icon: Database,
+        },
+      ],
+    },
+  ];
+
+  const handleSelect = (tab: WorkspaceTab) => {
+    onSelectTab(tab);
+    onCloseMobile();
+  };
+
+  const isDark = activeScale.darkMode;
+
+  const sidebarContent = (
+    <div className={`flex flex-col h-full text-sm transition-colors duration-200 ${
+      isDark
+        ? 'bg-gradient-to-b from-slate-950 via-[#0a1324] to-slate-950 text-slate-100'
+        : 'bg-white text-slate-800 border-r border-slate-200'
+    }`}>
+      {/* Brand Header */}
+      <div className={`wfm-hero-rays px-4 h-14 flex items-center justify-between shrink-0 ${
+        isDark ? 'border-b border-slate-800/80' : 'border-b border-slate-200'
+      }`}>
+        <button
+          type="button"
+          onClick={() => handleSelect('home')}
+          className="relative z-10 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded"
+        >
+          <div className={`text-base font-extrabold tracking-tight ${
+            isDark
+              ? 'bg-gradient-to-r from-white via-emerald-200 to-sky-300 bg-clip-text text-transparent'
+              : 'text-emerald-700'
+          }`}>
+            WFM Pro
+          </div>
+          <div className={`text-[11px] leading-none ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+            EC 141/2026 &amp; Escalas
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={onCloseMobile}
+          aria-label="Fechar menu"
+          className={`relative z-10 lg:hidden p-1.5 rounded-lg cursor-pointer ${
+            isDark ? 'text-slate-400 hover:bg-slate-800 hover:text-white' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+          }`}
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Primary Action CTA */}
+      <div className={`p-4 space-y-2 shrink-0 ${isDark ? 'border-b border-slate-800/80' : 'border-b border-slate-200'}`}>
+        <button
+          type="button"
+          onClick={() => {
+            onGenerateCycle();
+            onCloseMobile();
+          }}
+          className="wfm-btn-gradient w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-semibold text-white cursor-pointer"
+        >
+          <Sparkles className="w-4 h-4" />
+          <span>Gerar Escala</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onOpenBatchModal();
+            onCloseMobile();
+          }}
+          className={`w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+            isDark
+              ? 'bg-slate-800/80 hover:bg-slate-800 border-slate-700/70 text-slate-200'
+              : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+          }`}
+        >
+          <Users className={`w-3.5 h-3.5 ${isDark ? 'text-sky-300' : 'text-sky-600'}`} />
+          <span>Montar Turnos / Lote</span>
+        </button>
+      </div>
+
+      {/* Grouped Navigation */}
+      <nav
+        aria-label="Menu principal"
+        className="flex-1 overflow-y-auto px-3 py-4 space-y-5"
+      >
+        {groups.map((group) => (
+          <div key={group.title} className="space-y-1">
+            <div className={`px-3 text-[11px] font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-400'}`}>
+              {group.title}
+            </div>
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => handleSelect(item.id)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-xs font-medium transition-all cursor-pointer border ${
+                      isActive
+                        ? isDark
+                          ? 'bg-gradient-to-r from-emerald-500/20 via-teal-500/10 to-sky-500/10 text-emerald-200 font-semibold border-emerald-400/35 shadow-sm'
+                          : 'bg-emerald-50 text-emerald-700 font-semibold border-emerald-200'
+                        : isDark
+                          ? 'text-slate-300 hover:bg-slate-800/70 hover:text-white border-transparent'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 border-transparent'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isActive
+                            ? isDark ? 'text-emerald-300' : 'text-emerald-600'
+                            : isDark ? 'text-slate-400' : 'text-slate-400'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {typeof item.badge === 'number' && (
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          isActive
+                            ? isDark ? 'text-emerald-300' : 'text-emerald-600'
+                            : isDark ? 'text-slate-400' : 'text-slate-400'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      {/* Footer Status & Theme */}
+      <div className={`p-4 space-y-3 shrink-0 ${
+        isDark ? 'border-t border-slate-800/80 bg-slate-950/60' : 'border-t border-slate-200 bg-slate-50'
+      }`}>
+        <div className="text-xs space-y-1">
+          <div className={`text-[11px] font-semibold truncate ${
+            isDark ? 'bg-gradient-to-r from-emerald-300 to-sky-300 bg-clip-text text-transparent' : 'text-emerald-700'
+          }`}>
+            {activeScale.companyName || activeScale.scaleUnit || 'Empresa Matriz'}
+          </div>
+          <div className={`font-semibold truncate ${isDark ? 'text-white' : 'text-slate-800'}`}>
+            {activeScale.scaleName}
+          </div>
+          <div className={`flex items-center justify-between text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+            <span className="font-mono">Modelo {activeScale.scaleModel}</span>
+            <span className={hasUnsavedChanges ? 'text-amber-500 font-semibold' : 'text-emerald-500 font-semibold'}>
+              {hasUnsavedChanges ? 'Pendente' : 'Salvo'}
+            </span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleDarkMode}
+          className={`w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+            isDark
+              ? 'bg-slate-800/80 hover:bg-slate-800 border-slate-700/70 text-slate-200'
+              : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-700'
+          }`}
+        >
+          {isDark ? (
+            <Sun className="w-3.5 h-3.5 text-amber-400" />
+          ) : (
+            <Moon className="w-3.5 h-3.5 text-sky-500" />
+          )}
+          <span>{isDark ? 'Tema Claro' : 'Tema Escuro'}</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Desktop Fixed/Sticky Left Rail */}
+      <aside className={`hidden lg:block lg:w-64 lg:shrink-0 sticky top-0 h-screen no-print ${
+        isDark ? 'border-r border-slate-800' : 'border-r border-slate-200'
+      }`}>
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden no-print">
+          <div
+            onClick={onCloseMobile}
+            className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs"
+          />
+          <aside className={`relative z-10 w-64 max-w-[85vw] h-full ${
+            isDark ? 'border-r border-slate-800' : 'border-r border-slate-200'
+          }`}>
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+    </>
+  );
+};

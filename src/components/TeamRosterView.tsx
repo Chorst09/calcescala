@@ -70,6 +70,7 @@ interface TeamRosterViewProps {
   ) => void;
   onApplyShiftToAll: (start: string, end: string) => void;
   onRemoveEmployee: (empIdx: number) => void;
+  onClearEmployees: () => void;
   onOpenBatchModal: () => void;
   onGenerateAndViewMatrix: () => void;
   onExportIndividualPdf: (empIdx: number) => void;
@@ -85,6 +86,7 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
   onUpdateEmployeeShiftConfig,
   onApplyShiftToAll,
   onRemoveEmployee,
+  onClearEmployees,
   onOpenBatchModal,
   onGenerateAndViewMatrix,
   onExportIndividualPdf,
@@ -563,6 +565,16 @@ export const TeamRosterView: React.FC<TeamRosterViewProps> = ({
             )}
           </div>
 
+          {scale.employees.length > 0 && (
+            <button
+              type="button"
+              onClick={onClearEmployees}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-red-600 dark:text-red-400 bg-red-50 hover:bg-red-100 dark:bg-red-950/40 dark:hover:bg-red-950/70 cursor-pointer self-start md:self-auto"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Limpar Lista</span>
+            </button>
+          )}
         </div>
 
         {scale.employees.length === 0 ? (

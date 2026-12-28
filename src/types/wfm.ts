@@ -33,6 +33,7 @@ export type OperationPresetId =
 
 export type WorkspaceTab =
   | 'home'
+  | 'matrix'
   | 'schedule'
   | 'people'
   | 'hours'

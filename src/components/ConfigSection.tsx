@@ -438,10 +438,17 @@ export const ConfigSection: React.FC<ConfigSectionProps> = ({
               min={1}
               max={100}
               aria-label="Quantidade de colaboradores"
-              value={scale.employees.length}
-              onChange={(e) =>
-                onSetEmployeeCount(parseInt(e.target.value, 10) || 1)
-              }
+              key={scale.employees.length}
+              defaultValue={scale.employees.length}
+              // Só ao sair do campo: digitar "12" passaria antes por "1".
+              onBlur={(e) => {
+                const count = parseInt(e.target.value, 10);
+                if (count) onSetEmployeeCount(count);
+                e.target.value = String(scale.employees.length);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur();
+              }}
               className="w-16 text-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 py-1.5 font-mono font-bold text-sm text-slate-900 dark:text-white tabular-nums"
             />
             <button

@@ -98,7 +98,7 @@ export const TimeOffStep: React.FC<TimeOffStepProps> = ({
           hint="Férias, atestados e folgas preferidas."
         />
         <Notice tone="warning">
-          Adicione as pessoas na tela Equipe para lançar férias e folgas.
+          Adicione as pessoas em Funcionários para lançar férias e folgas.
         </Notice>
       </div>
     );
