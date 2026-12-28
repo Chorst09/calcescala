@@ -146,7 +146,7 @@ export const ScheduleStep: React.FC<ScheduleStepProps> = ({
               }
               className="font-semibold underline cursor-pointer"
             >
-              {scale.employees.length === 0 ? 'Trocar os nomes' : 'Abrir Horários'}
+              {scale.employees.length === 0 ? 'Cadastrar pessoas' : 'Abrir Horários'}
             </button>
           </Notice>
         )}
