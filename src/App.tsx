@@ -27,6 +27,7 @@ import {
 } from './components/ScaleModals';
 import { ScheduleMatrix } from './components/ScheduleMatrix';
 import { SidebarNav } from './components/SidebarNav';
+import { ManualView } from './components/ManualView';
 import { QuickScreens, isQuickTab } from './components/simple/QuickScreens';
 import { Notice, primaryButtonClass } from './components/simple/ui';
 import { TeamRosterView } from './components/TeamRosterView';
@@ -466,6 +467,7 @@ export default function App({ accountMenu }: AppProps) {
         navigateToMatrix ||
         activeTab === 'team' ||
         activeTab === 'analytics' ||
+        activeTab === 'manual' ||
         activeTab === 'docs' ||
         activeTab === 'database'
       ) {
@@ -2054,6 +2056,8 @@ export default function App({ accountMenu }: AppProps) {
             />
           </>
         )}
+
+        {activeTab === 'manual' && <ManualView onNavigate={handleSelectTab} />}
 
         {activeTab === 'docs' && (
           <DocumentationView

@@ -13,6 +13,11 @@ npm run dev          # telas, na porta 3000
 
 `npm run lint`, `npm test` e `npm run build` rodam em todo pull request.
 
+## Manual de uso
+
+O texto e as imagens do item "Manual de uso" ficam em `src/content/manual`. Um
+link para `#tela-team` vira um botão que abre a tela com esse id no menu.
+
 ## Publicação
 
 Cada push na `main` publica sozinho pelo GitHub Actions. O `deploy/ativar.sh`

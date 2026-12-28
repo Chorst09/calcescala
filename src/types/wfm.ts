@@ -43,6 +43,7 @@ export type WorkspaceTab =
   | 'hr'
   | 'generated'
   | 'analytics'
+  | 'manual'
   | 'docs'
   | 'database';
 

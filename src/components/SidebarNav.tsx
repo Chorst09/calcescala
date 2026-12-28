@@ -2,6 +2,7 @@ import React from 'react';
 import {
   BarChart3,
   BookOpen,
+  BookOpenText,
   Building2,
   CalendarCheck,
   CalendarDays,
@@ -63,6 +64,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           id: 'home',
           label: 'Página Inicial',
           icon: Home,
+        },
+        {
+          id: 'manual',
+          label: 'Manual de uso',
+          icon: BookOpenText,
         },
         {
           id: 'overview',
