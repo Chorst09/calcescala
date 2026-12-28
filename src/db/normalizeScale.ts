@@ -50,6 +50,9 @@ export function normalizeScale(raw: Partial<ScaleRecord>): ScaleRecord {
   const base = createDefaultScaleRecord({
     ...raw,
     companyName: raw.companyName || raw.scaleUnit || 'Empresa Matriz',
+    // Registros antigos, sem mês, eram todos de dezembro de 2026.
+    calendarYear: raw.calendarYear ?? 2026,
+    calendarMonth: raw.calendarMonth ?? 12,
   });
   if (!SCALE_MODELS[base.scaleModel]) {
     base.scaleModel = '5x2';
