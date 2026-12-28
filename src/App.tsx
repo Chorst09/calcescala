@@ -6,7 +6,13 @@ import {
   useRef,
   useState,
 } from 'react';
-import { AlertTriangle, BookOpen, CheckCircle2, Info } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BookOpen,
+  CheckCircle2,
+  Info,
+} from 'lucide-react';
 import { BatchTeamModal } from './components/BatchTeamModal';
 import { CompanyOverviewView } from './components/CompanyOverviewView';
 import { AuthLayout } from './components/account/AuthLayout';
@@ -87,6 +93,7 @@ import {
 import {
   addAbsence,
   createBlankScale,
+  findPreviousMonth,
   generateScale,
   getSeriesId,
   openMonth,
@@ -99,19 +106,8 @@ import {
 
 type ViewMode = 'simple' | 'advanced';
 
-const VIEW_MODE_KEY = 'calcescala_view_mode';
 const SYNC_INTERVAL_MS = 10_000;
 const SAVE_RETRY_MS = 5_000;
-
-function readViewMode(): ViewMode {
-  try {
-    return localStorage.getItem(VIEW_MODE_KEY) === 'advanced'
-      ? 'advanced'
-      : 'simple';
-  } catch {
-    return 'simple';
-  }
-}
 
 interface ToastState {
   message: string;
@@ -137,7 +133,7 @@ export default function App({ accountMenu }: AppProps) {
   const [generatedScales, setGeneratedScales] = useState<GeneratedScaleSummary[]>([]);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('home');
-  const [viewMode, setViewMode] = useState<ViewMode>(readViewMode);
+  const [viewMode, setViewMode] = useState<ViewMode>('simple');
   const [saveFailed, setSaveFailed] = useState(false);
   const activeScaleRef = useRef(activeScale);
   activeScaleRef.current = activeScale;
@@ -300,11 +296,6 @@ export default function App({ accountMenu }: AppProps) {
 
   const changeViewMode = useCallback((mode: ViewMode) => {
     setViewMode(mode);
-    try {
-      localStorage.setItem(VIEW_MODE_KEY, mode);
-    } catch {
-      // Sem localStorage, a escolha vale só até recarregar a página.
-    }
     window.scrollTo(0, 0);
   }, []);
 
@@ -392,8 +383,8 @@ export default function App({ accountMenu }: AppProps) {
     [activeScale, activateScale, flushSimpleEdits]
   );
 
-  /** Férias podem atravessar o mês: a mudança vale para todos os meses da escala. */
-  const updateAbsencesInSeries = useCallback(
+  /** Para o que vale em todos os meses da escala, como férias que atravessam o mês. */
+  const updateScalesInSeries = useCallback(
     async (change: (scale: ScaleRecord) => ScaleRecord) => {
       if (!activeScale) return;
       updateActiveScale(change);
@@ -461,7 +452,7 @@ export default function App({ accountMenu }: AppProps) {
   );
 
   const handleGenerateCycle = useCallback(
-    async (notify = true, navigateToMatrix = false) => {
+    async (notify = true, navigateToMatrix = false, keepEdits = false) => {
       if (!activeScale) return;
       if (activeScale.employees.length === 0) {
         showToast(
@@ -473,7 +464,10 @@ export default function App({ accountMenu }: AppProps) {
       }
       const model =
         SCALE_MODELS[activeScale.scaleModel] || SCALE_MODELS['5x2'];
-      const nextScale = generateScale(activeScale);
+      const nextScale = generateScale(activeScale, {
+        previous: findPreviousMonth(activeScale, scales),
+        keepEdits,
+      });
 
       const saved = await wfmDb.saveScale(nextScale);
       await wfmDb.setActiveScaleId(saved.id);
@@ -504,7 +498,7 @@ export default function App({ accountMenu }: AppProps) {
         );
       }
     },
-    [activeScale, activeTab, showToast]
+    [activeScale, activeTab, scales, showToast]
   );
 
   const handleOpenMatrixForScale = useCallback(
@@ -543,7 +537,9 @@ export default function App({ accountMenu }: AppProps) {
         setActiveTab('team');
         return;
       }
-      const nextScale = generateScale(target);
+      const nextScale = generateScale(target, {
+        previous: findPreviousMonth(target, scales),
+      });
       const saved = await wfmDb.saveScale(nextScale);
       await wfmDb.setActiveScaleId(saved.id);
       await wfmDb.saveGeneratedScale(saved);
@@ -1773,12 +1769,15 @@ export default function App({ accountMenu }: AppProps) {
           onOpenMonth={handleOpenMonth}
           onCreateScale={handleCreateBlankScale}
           onAddAbsence={(absence) =>
-            updateAbsencesInSeries((s) => addAbsence(s, absence))
+            updateScalesInSeries((s) => addAbsence(s, absence))
           }
           onRemoveAbsence={(absenceId) =>
-            updateAbsencesInSeries((s) => removeAbsence(s, absenceId))
+            updateScalesInSeries((s) => removeAbsence(s, absenceId))
           }
-          onGenerate={() => handleGenerateCycle(false)}
+          onUpdateSeries={updateScalesInSeries}
+          onGenerate={({ keepEdits }) =>
+            handleGenerateCycle(false, false, keepEdits)
+          }
           onToggleDarkMode={handleToggleDarkMode}
           onOpenAdvanced={() => {
             setActiveTab('home');
@@ -1827,6 +1826,20 @@ export default function App({ accountMenu }: AppProps) {
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 bg-emerald-50 dark:bg-emerald-950/60 border-b border-emerald-200 dark:border-emerald-900 px-4 sm:px-6 py-2 text-sm text-emerald-950 dark:text-emerald-100">
+          <span>
+            Você está na área <strong>Avançado</strong>, com custos e auditoria.
+            A escala do mês é montada no passo a passo.
+          </span>
+          <button
+            type="button"
+            onClick={() => changeViewMode('simple')}
+            className={`${primaryButtonClass} !py-1.5`}
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Voltar ao passo a passo
+          </button>
+        </div>
         <WorkspaceToolbar
           accountMenu={accountMenu}
           scales={scales}

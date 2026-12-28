@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Moon,
+  Pencil,
   Plus,
   Settings2,
   Sun,
@@ -13,7 +14,11 @@ import type {
   ScaleCalculationResult,
   ScaleRecord,
 } from '../../types/wfm';
-import { getSeriesId, hasShifts } from '../../utils/scaleWorkflow';
+import {
+  findPreviousMonth,
+  getSeriesId,
+  hasShifts,
+} from '../../utils/scaleWorkflow';
 import { getScaleCalendarPeriod } from '../../utils/wfmEngine';
 import { HoursStep } from './HoursStep';
 import { ScheduleStep } from './ScheduleStep';
@@ -44,7 +49,9 @@ interface SimpleWorkspaceProps {
   }) => Promise<void>;
   onAddAbsence: (absence: EmployeeAbsence) => void;
   onRemoveAbsence: (absenceId: string) => void;
-  onGenerate: () => Promise<void>;
+  /** Muda todos os meses da escala aberta. */
+  onUpdateSeries: (change: (scale: ScaleRecord) => ScaleRecord) => void;
+  onGenerate: (options: { keepEdits: boolean }) => Promise<void>;
   onToggleDarkMode: () => void;
   onOpenAdvanced: () => void;
 }
@@ -91,12 +98,18 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
   onCreateScale,
   onAddAbsence,
   onRemoveAbsence,
+  onUpdateSeries,
   onGenerate,
   onToggleDarkMode,
   onOpenAdvanced,
 }) => {
   const [step, setStep] = useState(() => (hasShifts(scale) ? 3 : 0));
   const [creating, setCreating] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const previous = useMemo(
+    () => findPreviousMonth(scale, scales),
+    [scale, scales]
+  );
   const { year, month } = getScaleCalendarPeriod(scale);
 
   const goTo = (next: number) => {
@@ -126,6 +139,15 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
               ))}
             </select>
           </Field>
+          <button
+            type="button"
+            aria-label="Mudar o nome da escala"
+            title="Mudar o nome da escala"
+            onClick={() => setRenaming(true)}
+            className={`${secondaryButtonClass} !p-2.5 -ml-2`}
+          >
+            <Pencil className="w-4 h-4" />
+          </button>
           <button
             type="button"
             onClick={() => setCreating(true)}
@@ -254,6 +276,7 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
             <ScheduleStep
               scale={scale}
               calc={calc}
+              previous={previous}
               onUpdateScale={onUpdateScale}
               onGenerate={onGenerate}
             />
@@ -287,13 +310,35 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
       </main>
 
       {creating && (
-        <NewScaleDialog
-          defaultCompany={scale.companyName ?? ''}
+        <ScaleDialog
+          title="Nova escala"
+          submitLabel="Criar escala"
+          initial={{
+            scaleName: '',
+            companyName: scale.companyName ?? '',
+            scaleUnit: '',
+          }}
           onClose={() => setCreating(false)}
-          onCreate={async (fields) => {
+          onSubmit={async (fields) => {
             await onCreateScale(fields);
             setCreating(false);
             goTo(0);
+          }}
+        />
+      )}
+      {renaming && (
+        <ScaleDialog
+          title="Dados da escala"
+          submitLabel="Salvar"
+          initial={{
+            scaleName: scale.scaleName,
+            companyName: scale.companyName ?? '',
+            scaleUnit: scale.scaleUnit,
+          }}
+          onClose={() => setRenaming(false)}
+          onSubmit={async (fields) => {
+            onUpdateSeries((s) => ({ ...s, ...fields }));
+            setRenaming(false);
           }}
         />
       )}
@@ -301,22 +346,24 @@ export const SimpleWorkspace: React.FC<SimpleWorkspaceProps> = ({
   );
 };
 
-const NewScaleDialog: React.FC<{
-  defaultCompany: string;
+const ScaleDialog: React.FC<{
+  title: string;
+  submitLabel: string;
+  initial: { scaleName: string; companyName: string; scaleUnit: string };
   onClose: () => void;
-  onCreate: SimpleWorkspaceProps['onCreateScale'];
-}> = ({ defaultCompany, onClose, onCreate }) => {
-  const [scaleName, setScaleName] = useState('');
-  const [companyName, setCompanyName] = useState(defaultCompany);
-  const [scaleUnit, setScaleUnit] = useState('');
+  onSubmit: SimpleWorkspaceProps['onCreateScale'];
+}> = ({ title, submitLabel, initial, onClose, onSubmit }) => {
+  const [scaleName, setScaleName] = useState(initial.scaleName);
+  const [companyName, setCompanyName] = useState(initial.companyName);
+  const [scaleUnit, setScaleUnit] = useState(initial.scaleUnit);
 
   return (
-    <Dialog title="Nova escala" onClose={onClose}>
+    <Dialog title={title} onClose={onClose}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           if (!scaleName.trim()) return;
-          onCreate({
+          onSubmit({
             scaleName: scaleName.trim(),
             companyName: companyName.trim(),
             scaleUnit: scaleUnit.trim(),
@@ -354,7 +401,7 @@ const NewScaleDialog: React.FC<{
             Cancelar
           </button>
           <button type="submit" className={primaryButtonClass}>
-            Criar escala
+            {submitLabel}
           </button>
         </div>
       </form>

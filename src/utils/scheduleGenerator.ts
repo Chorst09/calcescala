@@ -14,6 +14,7 @@ import {
 import type { Employee, ScaleRecord, ShiftCell } from '../types/wfm';
 import {
   buildSundayRotation,
+  getCellForSlot,
   getAbsoluteDay,
   getAbsoluteWeek,
   getCalendarWeeks,
@@ -23,6 +24,8 @@ import {
   getEmployeeAbsenceOnDate,
   getMinMonthlyRestForDays,
   getScaleCalendarPeriod,
+  isEmployedOnDate,
+  isOpenOnDate,
   minutesToTime,
   timeToMinutes,
 } from './wfmEngine';
@@ -72,6 +75,66 @@ function getOperationWindow(scale: ScaleRecord, dowIdx: number): ShiftTime {
   let end = timeToMinutes(op?.close || '20:00');
   if (end <= start) end += 1440;
   return { start, end };
+}
+
+export interface GenerationOptions {
+  /** Mês anterior da mesma escala, para respeitar folgas e descanso na virada. */
+  previous?: ScaleRecord;
+  /** Dias que a geração não pode mudar: id do colaborador e data. */
+  pinned?: Map<string, Map<string, ShiftCell>>;
+}
+
+/** O que o fim do mês anterior impõe ao começo deste. */
+interface MonthCarry {
+  /** Dias seguidos trabalhados até o último dia do mês anterior. */
+  streak: number;
+  /** Fim da última jornada em minutos, relativo ao dia 1º (sempre negativo ou da madrugada). */
+  previousEnd: number;
+  /** Folgas já dadas na semana que atravessa a virada; indefinido se não há como saber. */
+  weekRests?: number;
+}
+
+const NO_CARRY: MonthCarry = { streak: 0, previousEnd: -Infinity };
+
+function getMonthCarry(
+  emp: Employee,
+  previous: ScaleRecord | undefined,
+  daysOfFirstWeekBefore: number
+): MonthCarry {
+  const before = previous?.employees.find((e) => e.id === emp.id);
+  if (!previous || !before) return NO_CARRY;
+  const { year, month } = getScaleCalendarPeriod(previous);
+  const slots = getMonthCalendarSlots(year, month);
+  const isAway = (slot: CalendarSlot) =>
+    Boolean(getEmployeeAbsenceOnDate(previous, before.id, slot.dateIso)) ||
+    !isEmployedOnDate(before, slot.dateIso);
+  const shiftOn = (slot: CalendarSlot) => {
+    const cell = getCellForSlot(before, slot);
+    return cell?.working && !isAway(slot) ? cell : undefined;
+  };
+  // Mês anterior ainda sem escala gerada não diz nada sobre as folgas.
+  if (!slots.some(shiftOn)) return NO_CARRY;
+
+  let streak = 0;
+  while (streak < slots.length && shiftOn(slots[slots.length - 1 - streak])) {
+    streak++;
+  }
+  const last = shiftOn(slots[slots.length - 1]);
+  let previousEnd = -Infinity;
+  if (last) {
+    const start = timeToMinutes(last.start);
+    const end = timeToMinutes(last.end);
+    previousEnd = (end <= start ? end + 1440 : end) - 1440;
+  }
+  const sameWeek = slots.slice(slots.length - daysOfFirstWeekBefore);
+  return {
+    streak,
+    previousEnd,
+    weekRests:
+      daysOfFirstWeekBefore > 0 && !sameWeek.some(isAway)
+        ? sameWeek.filter((s) => isOpenOnDate(previous, s) && !shiftOn(s)).length
+        : undefined,
+  };
 }
 
 /** Tempo de permanência diário (jornada + intervalo) de cada colaborador. */
@@ -240,7 +303,9 @@ function buildInitialPlan(
   firstAbsoluteDay: number,
   available: boolean[][],
   absent: boolean[][],
-  lockedRest: boolean[][]
+  lockedRest: boolean[][],
+  pinnedWork: boolean[][],
+  carries: MonthCarry[]
 ): boolean[][] {
   const model = SCALE_MODELS[scale.scaleModel] || SCALE_MODELS['5x2'];
   const cycleLen = model.cycleWork + model.cycleRest;
@@ -262,21 +327,32 @@ function buildInitialPlan(
           ? week.find((d) => works[d] && !base[d])
           : undefined;
         week.forEach((d) => {
-          works[d] = works[d] && (base[d] || d === give);
+          works[d] =
+            pinnedWork[e][d] || (works[d] && (base[d] || d === give));
         });
       });
       return works;
     }
 
     const restsOnOpenDays = Math.max(0, openPerWeek - model.cycleWork);
-    const quotas = weeks.map((week) => {
+    const quotas = weeks.map((week, w) => {
       const open = week.filter((d) => available[e][d]);
+      // Feriado fechado não substitui a folga semanal: entra na conta da semana.
+      const workable = week.filter(
+        (d) => scale.operation[slots[d].dowIdx]?.active && !absent[e][d]
+      ).length;
       // Semana cortada pela virada do mês (ou por ausência): folga proporcional.
       const proportional = openPerWeek
-        ? Math.round((restsOnOpenDays * open.length) / openPerWeek)
+        ? Math.round((restsOnOpenDays * workable) / openPerWeek)
         : 0;
+      const weekRests = w === 0 ? carries[e].weekRests : undefined;
+      const wanted =
+        weekRests !== undefined && workable > 0
+          ? Math.max(0, restsOnOpenDays - weekRests)
+          : proportional;
       const locked = open.filter((d) => lockedRest[e][d]).length;
-      return { open, rests: Math.max(proportional, locked) };
+      const free = open.filter((d) => !pinnedWork[e][d]).length;
+      return { open, rests: Math.min(free, Math.max(wanted, locked)), free };
     });
 
     const minMonthlyRest = getMinMonthlyRestForDays(model.id, slots.length);
@@ -285,7 +361,7 @@ function buildInitialPlan(
       quotas.reduce((sum, q) => sum + q.rests, 0);
     while (monthlyRest < minMonthlyRest) {
       const target = quotas
-        .filter((q) => q.rests < q.open.length)
+        .filter((q) => q.rests < q.free)
         .sort(
           (a, b) => a.rests / a.open.length - b.rests / b.open.length
         )[0];
@@ -298,7 +374,7 @@ function buildInitialPlan(
       let pending = rests - open.filter((d) => lockedRest[e][d]).length;
       for (let i = 0; pending > 0 && i < open.length; i++) {
         const d = open[(e * 2 + w + i) % open.length];
-        if (works[d]) {
+        if (works[d] && !pinnedWork[e][d]) {
           works[d] = false;
           pending--;
         }
@@ -320,7 +396,9 @@ function optimizePlan(
   available: boolean[][],
   lockedRest: boolean[][],
   shifts: ShiftTime[][],
-  presences: number[]
+  presences: number[],
+  pinnedWork: boolean[][],
+  carries: MonthCarry[]
 ): void {
   const model = SCALE_MODELS[scale.scaleModel] || SCALE_MODELS['5x2'];
   const sevenDayOperation = scale.operation.every((op) => op.active);
@@ -340,13 +418,13 @@ function optimizePlan(
 
   const minStaff = slots.map((s) => {
     const op = scale.operation[s.dowIdx];
-    return op?.active ? op.minStaff : 0;
+    return isOpenOnDate(scale, s) ? op.minStaff : 0;
   });
   const staff = slots.map(() => 0);
   const binDemand = Array<number>((slots.length + 2) * BINS_PER_DAY).fill(0);
   const binStaff = binDemand.map(() => 0);
   slots.forEach((s, d) => {
-    if (!scale.operation[s.dowIdx]?.active) return;
+    if (!isOpenOnDate(scale, s)) return;
     const window = getOperationWindow(scale, s.dowIdx);
     for (let m = window.start; m < window.end; m += BIN) {
       const bin = d * BINS_PER_DAY + Math.floor(m / BIN);
@@ -396,8 +474,8 @@ function optimizePlan(
     const row = works[e];
     const pref = scale.employees[e].preferredRestDay;
     let cost = 0;
-    let streak = 0;
-    let seenRest = false;
+    let streak = carries[e].streak;
+    let seenRest = streak > 0;
     for (let d = 0; d <= row.length; d++) {
       if (d < row.length && row[d]) {
         streak++;
@@ -434,7 +512,9 @@ function optimizePlan(
     for (let e = 0; e < works.length; e++) {
       let currentRow = rowCost(e);
       for (const week of weeks) {
-        const movable = week.filter((d) => available[e][d] && !lockedRest[e][d]);
+        const movable = week.filter(
+          (d) => available[e][d] && !lockedRest[e][d] && !pinnedWork[e][d]
+        );
         for (const from of movable) {
           for (const to of movable) {
             if (!works[e][from] || works[e][to]) continue;
@@ -457,15 +537,23 @@ function optimizePlan(
   // Garantia final: se só trocar folgas não bastou (comum em 5x1 e 6x2 com domingo
   // de folga), concede uma folga extra no dia com mais gente dentro da sequência.
   works.forEach((row, e) => {
-    let first = 0; // primeiro dia da sequência atual
+    let first = -carries[e].streak; // primeiro dia da sequência atual
     for (let d = 0; d < row.length; d++) {
       if (!row[d]) {
         first = d + 1;
       } else if (d - first >= MAX_CONSECUTIVE_WORK_DAYS) {
-        let rest = d;
-        for (let c = first + 1; c <= d; c++) {
-          if (staff[c] - minStaff[c] > staff[rest] - minStaff[rest]) rest = c;
+        let rest = -1;
+        for (let c = Math.max(0, first + 1); c <= d; c++) {
+          if (pinnedWork[e][c]) continue;
+          if (
+            rest < 0 ||
+            staff[c] - minStaff[c] >= staff[rest] - minStaff[rest]
+          ) {
+            rest = c;
+          }
         }
+        // Sequência toda fixada à mão: fica como está, e o alerta avisa.
+        if (rest < 0) continue;
         setDay(e, rest, false);
         first = rest + 1;
       }
@@ -481,10 +569,10 @@ function optimizePlan(
       shifts[e][d + 1].start + 1440 - shift.end >= MIN_INTERSHIFT_REST);
 
   slots.forEach((slot, d) => {
-    if (!scale.operation[slot.dowIdx]?.active) return;
+    if (!isOpenOnDate(scale, slot)) return;
     const window = getOperationWindow(scale, slot.dowIdx);
     scale.employees.forEach((emp, e) => {
-      if (!works[e][d] || emp.shiftMode === 'fixed') return;
+      if (!works[e][d] || emp.shiftMode === 'fixed' || pinnedWork[e][d]) return;
       const count = getSlotCount(window, presences[e]);
       for (let i = 0; i < count; i++) {
         const current = shifts[e][d];
@@ -509,7 +597,10 @@ function optimizePlan(
  * semana (segunda a domingo), revezamento de domingos, no máximo 6 dias seguidos,
  * mínimo de pessoas por dia e por cargo e, por fim, a folga preferida.
  */
-export function generateFullCycleEmployees(scale: ScaleRecord): Employee[] {
+export function generateFullCycleEmployees(
+  scale: ScaleRecord,
+  { previous, pinned }: GenerationOptions = {}
+): Employee[] {
   const model = SCALE_MODELS[scale.scaleModel] || SCALE_MODELS['5x2'];
   const { year, month } = getScaleCalendarPeriod(scale);
   const slots = getMonthCalendarSlots(year, month);
@@ -531,35 +622,61 @@ export function generateFullCycleEmployees(scale: ScaleRecord): Employee[] {
   if (!scale.operation.some((op) => op.active)) return employees;
 
   const absent = employees.map((emp) =>
-    slots.map((s) => Boolean(getEmployeeAbsenceOnDate(scale, emp.id, s.dateIso)))
+    slots.map(
+      (s) =>
+        Boolean(getEmployeeAbsenceOnDate(scale, emp.id, s.dateIso)) ||
+        !isEmployedOnDate(emp, s.dateIso)
+    )
+  );
+  const pins = employees.map((emp, e) =>
+    slots.map((s, d) =>
+      absent[e][d] ? undefined : pinned?.get(emp.id)?.get(s.dateIso)
+    )
+  );
+  const pinnedWork = pins.map((row) => row.map((pin) => Boolean(pin?.working)));
+  const daysOfFirstWeekBefore = slots[0].dowIdx;
+  const carries = employees.map((emp) =>
+    getMonthCarry(emp, previous, daysOfFirstWeekBefore)
   );
   const available = employees.map((_, e) =>
-    slots.map((s, d) => Boolean(scale.operation[s.dowIdx]?.active) && !absent[e][d])
+    slots.map(
+      (s, d) => pinnedWork[e][d] || (isOpenOnDate(scale, s) && !absent[e][d])
+    )
   );
   const presences = employees.map((emp) => getPresenceMinutes(scale, emp));
   const positions = assignShiftPositions(scale, presences, available);
   const shifts = employees.map((emp, e) =>
-    slots.map((s) =>
-      getShiftForDay(
+    slots.map((s, d) => {
+      const pin = pins[e][d];
+      if (pin?.working) {
+        const start = timeToMinutes(pin.start);
+        const end = timeToMinutes(pin.end);
+        return { start, end: end <= start ? end + 1440 : end };
+      }
+      return getShiftForDay(
         emp,
         getOperationWindow(scale, s.dowIdx),
         presences[e],
         positions[e]
-      )
-    )
+      );
+    })
   );
 
   let works: boolean[][];
   if (isContinuousModel(model)) {
-    works = buildContinuousPlan(scale, slots, firstAbsoluteDay, available);
+    works = buildContinuousPlan(scale, slots, firstAbsoluteDay, available).map(
+      (row, e) => row.map((value, d) => pins[e][d]?.working ?? value)
+    );
   } else {
     const restsOnSunday = buildSundayRotation(employees, scale.activityType);
     const lockedRest = employees.map((_, e) =>
       slots.map(
         (s, d) =>
-          s.dowIdx === 6 &&
           available[e][d] &&
-          restsOnSunday(e, getAbsoluteWeek(firstAbsoluteDay + d))
+          !pinnedWork[e][d] &&
+          (pins[e][d]?.working === false ||
+            (s.dowIdx === 6 &&
+              restsOnSunday(e, getAbsoluteWeek(firstAbsoluteDay + d))))
       )
     );
     works = buildInitialPlan(
@@ -569,19 +686,33 @@ export function generateFullCycleEmployees(scale: ScaleRecord): Employee[] {
       firstAbsoluteDay,
       available,
       absent,
-      lockedRest
+      lockedRest,
+      pinnedWork,
+      carries
     );
-    optimizePlan(scale, slots, weeks, works, available, lockedRest, shifts, presences);
+    optimizePlan(
+      scale,
+      slots,
+      weeks,
+      works,
+      available,
+      lockedRest,
+      shifts,
+      presences,
+      pinnedWork,
+      carries
+    );
   }
 
   employees.forEach((emp, e) => {
-    let previousEnd = -Infinity; // fim da jornada anterior, em relação ao dia atual
+    // Fim da jornada anterior, em relação ao dia atual.
+    let previousEnd = carries[e].previousEnd + 1440;
     slots.forEach((slot, d) => {
       previousEnd -= 1440;
       if (!works[e][d]) return;
       let { start, end } = shifts[e][d];
       const earliest = previousEnd + MIN_INTERSHIFT_REST;
-      if (emp.shiftMode !== 'fixed' && start < earliest) {
+      if (emp.shiftMode !== 'fixed' && !pinnedWork[e][d] && start < earliest) {
         const window = getOperationWindow(scale, slot.dowIdx);
         const adjusted = Math.min(window.end - (end - start), earliest);
         if (adjusted > start) {

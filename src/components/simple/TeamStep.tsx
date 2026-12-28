@@ -7,6 +7,7 @@ import {
 import type { ContractType, Employee, ScaleRecord } from '../../types/wfm';
 import {
   Field,
+  Notice,
   StepHeading,
   cardClass,
   headCellClass,
@@ -27,11 +28,29 @@ const CONTRACT_LABELS: Record<ContractType, string> = {
   apprentice: 'Jovem aprendiz',
 };
 
+/** Maior número já usado nas matrículas automáticas, para nunca repetir. */
+function getLastCodeNumber(employees: Employee[]): number {
+  return employees.reduce((max, e) => {
+    const match = /^MAT-(\d+)$/.exec(e.employeeCode ?? '');
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 0);
+}
+
+function findDuplicateNames(employees: Employee[]): string[] {
+  const seen = new Map<string, number>();
+  employees.forEach((e) => {
+    const name = e.name.trim();
+    if (name) seen.set(name, (seen.get(name) ?? 0) + 1);
+  });
+  return [...seen].filter(([, count]) => count > 1).map(([name]) => name);
+}
+
 export const TeamStep: React.FC<TeamStepProps> = ({ scale, onUpdateScale }) => {
   const [names, setNames] = useState('');
   const [role, setRole] = useState('');
   const [asList, setAsList] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const duplicates = findDuplicateNames(scale.employees);
 
   const updateEmployee = (id: string, changes: Partial<Employee>) =>
     onUpdateScale((prev) => ({
@@ -54,7 +73,7 @@ export const TeamStep: React.FC<TeamStepProps> = ({ scale, onUpdateScale }) => {
         ...prev.employees,
         ...list.map((name, i) => ({
           ...createEmployeeObject(
-            prev.employees.length + i,
+            getLastCodeNumber(prev.employees) + i,
             prev.defaultSalary,
             role.trim() || 'Operacional'
           ),
@@ -232,6 +251,87 @@ export const TeamStep: React.FC<TeamStepProps> = ({ scale, onUpdateScale }) => {
             </tbody>
           </table>
         </div>
+      )}
+
+      {duplicates.length > 0 && (
+        <Notice tone="warning">
+          Há mais de uma pessoa com o nome {duplicates.join(', ')}. Se for a
+          mesma, remova a repetida; se não, inclua o sobrenome.
+        </Notice>
+      )}
+
+      {scale.employees.length > 0 && (
+        <details className={cardClass}>
+          <summary className="cursor-pointer text-sm font-semibold text-slate-800 dark:text-slate-100">
+            Matrícula, admissão e desligamento (opcional)
+          </summary>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+            Quem entra ou sai no meio do mês só é escalado no período de
+            contrato. Se alguém saiu, informe o último dia em vez de remover:
+            assim o histórico do mês continua certo.
+          </p>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-[620px]">
+              <thead>
+                <tr>
+                  <th className={headCellClass}>Nome</th>
+                  <th className={headCellClass}>Matrícula</th>
+                  <th className={headCellClass}>Admissão</th>
+                  <th className={headCellClass}>Último dia de trabalho</th>
+                </tr>
+              </thead>
+              <tbody>
+                {scale.employees.map((emp) => (
+                  <tr
+                    key={emp.id}
+                    className="border-t border-slate-100 dark:border-slate-800"
+                  >
+                    <td className="px-2 py-2 text-sm font-medium text-slate-800 dark:text-slate-100">
+                      {emp.name}
+                    </td>
+                    <td className="px-2 py-2">
+                      <input
+                        aria-label={`Matrícula de ${emp.name}`}
+                        value={emp.employeeCode ?? ''}
+                        onChange={(e) =>
+                          updateEmployee(emp.id, { employeeCode: e.target.value })
+                        }
+                        className={`${inputClass} w-32`}
+                      />
+                    </td>
+                    <td className="px-2 py-2">
+                      <input
+                        type="date"
+                        aria-label={`Admissão de ${emp.name}`}
+                        value={emp.admissionDate ?? ''}
+                        onChange={(e) =>
+                          updateEmployee(emp.id, {
+                            admissionDate: e.target.value || undefined,
+                          })
+                        }
+                        className={inputClass}
+                      />
+                    </td>
+                    <td className="px-2 py-2">
+                      <input
+                        type="date"
+                        aria-label={`Último dia de trabalho de ${emp.name}`}
+                        value={emp.terminationDate ?? ''}
+                        min={emp.admissionDate}
+                        onChange={(e) =>
+                          updateEmployee(emp.id, {
+                            terminationDate: e.target.value || undefined,
+                          })
+                        }
+                        className={inputClass}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
       )}
     </div>
   );

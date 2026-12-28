@@ -168,11 +168,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       <button
         type="button"
         onClick={onOpenSimple}
-        className={`flex items-center gap-2 px-4 py-3 text-xs font-semibold cursor-pointer shrink-0 ${
-          isDark
-            ? 'text-emerald-300 hover:bg-slate-800/70 border-b border-slate-800/80'
-            : 'text-emerald-700 hover:bg-emerald-50 border-b border-slate-200'
-        }`}
+        className="mx-4 mt-4 flex items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-sm font-semibold cursor-pointer shrink-0 bg-emerald-600 hover:bg-emerald-700 text-white"
       >
         <ArrowLeft className="w-4 h-4" />
         <span>Voltar ao passo a passo</span>
@@ -186,7 +182,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
             onGenerateCycle();
             onCloseMobile();
           }}
-          className="wfm-btn-gradient w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-semibold text-white cursor-pointer"
+          className={`w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+            isDark
+              ? 'bg-slate-800/80 hover:bg-slate-800 border-slate-700/70 text-slate-200'
+              : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+          }`}
         >
           <Sparkles className="w-4 h-4" />
           <span>Gerar Escala</span>

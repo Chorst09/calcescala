@@ -28,6 +28,7 @@ function normalizeEmployee(emp: Partial<Employee>, idx: number, defaultSalary: n
     art386: Boolean(emp.art386),
     employeeCode: emp.employeeCode || `MAT-${String(idx + 1).padStart(3, '0')}`,
     admissionDate: emp.admissionDate,
+    terminationDate: emp.terminationDate,
     contractType: emp.contractType || 'clt',
     costCenter: emp.costCenter,
     preferredRestDay: emp.preferredRestDay || 'none',

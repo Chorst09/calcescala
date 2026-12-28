@@ -40,6 +40,17 @@ const MODEL_LABELS: Record<ScaleModelId, string> = {
   '6x1': '6x1 — 6 dias de trabalho e 1 folga (extinta como regra geral)',
 };
 
+const BREAK_OPTIONS = [
+  ['auto', 'Automático — 1h; ou 15 min até 6h de trabalho'],
+  ['0', 'Sem intervalo'],
+  ['15', '15 minutos'],
+  ['30', '30 minutos (depende de acordo coletivo)'],
+  ['45', '45 minutos (depende de acordo coletivo)'],
+  ['60', '1 hora'],
+  ['90', '1 hora e 30 minutos'],
+  ['120', '2 horas'],
+] as const;
+
 const PRESETS = [
   { id: 'regime_8x5', label: 'Segunda a sexta' },
   { id: 'mon_sat', label: 'Segunda a sábado' },
@@ -134,6 +145,26 @@ export const HoursStep: React.FC<HoursStepProps> = ({
             </select>
           </Field>
         )}
+        <Field label="Intervalo para refeição e descanso">
+          <select
+            value={scale.breakMinutes}
+            onChange={(e) =>
+              onUpdateScale((prev) => ({
+                ...prev,
+                breakMinutes: e.target.value,
+              }))
+            }
+            className={inputClass}
+          >
+            {BREAK_OPTIONS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {value === 'auto' && scale.scaleModel === '12x36'
+                  ? 'Automático — 12x36 sem desconto de intervalo'
+                  : label}
+              </option>
+            ))}
+          </select>
+        </Field>
         {(model.requiresACT || model.extinctRule) && (
           <div className="sm:col-span-2">
             <Notice tone="warning">
